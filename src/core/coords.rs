@@ -1,0 +1,114 @@
+use bevy::math::{IVec2, IVec3, Vec3};
+
+use crate::core::column::CELL_DIM;
+use crate::core::world::WORLD_SIZE;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct WorldVoxelCoord(pub IVec3);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct LocalVoxelCoord(pub IVec3);
+
+#[derive(Eq, PartialEq, Hash, Copy, Clone)]
+pub struct ColumnCoord(pub IVec2);
+
+impl ColumnCoord {
+    pub fn new(x: i32, z: i32) -> Self {
+        Self(IVec2::new(x, z))
+    }
+
+    pub fn index(&self) -> usize {
+        /* In order to calculate array index for a given chunks X/Z coordinates,
+         we must offset them by half the world size to keep the index non-negative. */ 
+         // TODO: Do I need to assert (at build time) that WORLD_SIZE is even?
+        const WORLD_OFFSET:i32 = (WORLD_SIZE as i32 / 2)-1;
+        let z = (self.0.y + WORLD_OFFSET) as usize;
+        let x = (self.0.x + WORLD_OFFSET) as usize;
+
+        z * WORLD_SIZE + x
+    }
+}
+
+#[derive(Eq, PartialEq, Hash, Copy, Clone)]
+pub struct CellCoord
+{
+    column: ColumnCoord,
+    index: usize,
+}
+
+impl CellCoord {
+    pub fn new(column: ColumnCoord, index: usize) -> Self {
+        Self { column, index }
+    }
+
+    pub fn column_coord(&self) -> ColumnCoord {
+        self.column
+    }
+
+    pub fn index(&self) -> usize { self.index }
+}
+
+impl WorldVoxelCoord {
+    pub fn new(x: i32, y: i32, z: i32) -> Self {
+        Self(IVec3::new(x, y, z))
+    }
+
+    pub fn cell_coord(&self) -> CellCoord {
+        let column_x = self.0.x.div_euclid(CELL_DIM as i32);
+        let cell_index = self.0.y.div_euclid(CELL_DIM as i32) as usize;
+        let column_z = self.0.z.div_euclid(CELL_DIM as i32);
+
+        CellCoord::new(ColumnCoord::new(column_x, column_z), cell_index)
+    }
+
+    pub fn local_coord(&self) -> LocalVoxelCoord {
+        let voxel_x = self.0.x.rem_euclid(CELL_DIM as i32);
+        let voxel_y = self.0.y.rem_euclid(CELL_DIM as i32);
+        let voxel_z = self.0.z.rem_euclid(CELL_DIM as i32);
+
+        LocalVoxelCoord::new(voxel_x, voxel_y, voxel_z)
+    }
+}
+
+impl From<Vec3> for WorldVoxelCoord {
+    fn from(value: Vec3) -> Self {
+        Self::new(value.x as i32, value.y as i32, value.z as i32)
+    }
+}
+
+impl LocalVoxelCoord {
+    pub fn new(x: i32, y: i32, z: i32) -> Self {
+        Self(IVec3::new(x, y, z))
+    }
+
+    pub fn to_index(&self) -> usize {
+        let x = self.0.x as usize;
+        let y = self.0.y as usize;
+        let z = self.0.z as usize;
+        (y * CELL_DIM * CELL_DIM) + (z * CELL_DIM) + x
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    
+    #[test]
+    fn chunk_index_should_handle_edge_cases() {
+        let coord = ColumnCoord::new(-15, -15);
+        let idx = coord.index();
+        assert_eq!(idx, 0);
+
+        let coord = ColumnCoord::new(-15, 0);
+        let idx = coord.index();
+        assert_eq!(idx, 480);
+
+        let coord = ColumnCoord::new(0, -15);
+        let idx = coord.index();
+        assert_eq!(idx, 15);
+
+        let coord = ColumnCoord::new(16, 16);
+        let idx = coord.index();
+        assert_eq!(idx, 1023);
+    }
+}
