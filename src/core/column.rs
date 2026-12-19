@@ -142,4 +142,8 @@ impl Voxel {
     pub fn is_opaque(&self) -> bool {
         !self.is_empty() // TODO: All non-empty blocks are considered opaque for now
     }
+
+    pub fn new(val: u8) -> Self {
+        Self(val)
+    }
 }

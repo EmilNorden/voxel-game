@@ -4,7 +4,7 @@ use bevy::{
 
 use crossbeam_channel::{Sender, Receiver};
 
-use crate::{bevy_game::{mesh::generate_mesh_for_cell, player::PlayerFpsCamera, raycast::VoxelHit}, core::{column::{Cell, Voxel}, coords::{CellCoord, WorldVoxelCoord}}};
+use crate::{bevy_game::{input::InputActions, mesh::generate_mesh_for_cell, player::PlayerFpsCamera, raycast::VoxelHit}, core::{column::{CELL_DIM, Cell, Voxel}, coords::{CellCoord, WorldVoxelCoord}}};
 
 #[derive(Component)]
 pub struct CustomUV;
@@ -22,8 +22,9 @@ impl Plugin for WorldPlugin {
         app.insert_resource(VoxelWorld::empty());
         app.insert_resource(ActiveChunkMeshes::new());
         app.insert_resource(LoadingChunkMeshes::new());
+        app.insert_resource(DirtyCells::new());
         app.add_systems(Startup, (setup_channel, setup));
-        app.add_systems(Update, (load_chunk_meshes, new_mesh_loaded, update_debug_text));
+        app.add_systems(Update, (voxel_manipulation, load_chunk_meshes, new_mesh_loaded, update_debug_text, commit_dirty_cells));
     }
 }
 
@@ -35,6 +36,10 @@ pub struct VoxelWorld {
 impl VoxelWorld {
     fn get_cell(&self, coord: CellCoord) -> &Cell {
         self.world.get_cell(coord)
+    }
+
+    fn set_voxel(&mut self, coord: WorldVoxelCoord, voxel: Voxel) {
+        self.world.set_voxel(coord, voxel);
     }
 
     pub fn ray_cast(&self, ray_origin: Vec3, ray_dir: Vec3, max_dist: f32) -> Option<(Voxel, WorldVoxelCoord)> {
@@ -58,6 +63,17 @@ impl ActiveChunkMeshes {
 
     fn is_active(&self, coord: CellCoord) -> bool {
         self.by_coord.contains_key(&coord)
+    }
+}
+
+#[derive(Resource)]
+pub struct DirtyCells {
+    pub by_coord: HashSet<CellCoord>,
+}
+
+impl DirtyCells {
+    pub fn new() -> Self {
+        Self { by_coord: HashSet::new() }
     }
 }
 
@@ -144,6 +160,11 @@ fn new_mesh_loaded(
                 ..default()
             })), */
 
+        
+        if let Some(old_entity) = active_meshes.by_coord.remove(&cell_coord) {
+            println!("Previous mesh despawned!");
+            commands.entity(old_entity).try_despawn();
+        }
         println!("Another mesh loaded!");
         active_meshes.by_coord.insert(cell_coord, entity);
     }
@@ -177,7 +198,7 @@ fn load_chunk_meshes(
         }).detach();
 
     }
-    
+
 }
 
 fn create_cell_mesh(cell: Cell, cell_coord: CellCoord) -> Mesh {
@@ -205,4 +226,60 @@ fn update_debug_text(
     
     pos_text.0 = debug_text;
     
+}
+
+fn voxel_manipulation(
+    transform: Single<&Transform, With<PlayerFpsCamera>>,
+    mut world: ResMut<VoxelWorld>,
+    input_actions: Res<InputActions>,
+    mut dirty_cells: ResMut<DirtyCells>,
+) {
+    if input_actions.place_block {
+        if let Some(res) = world.ray_cast2(transform.translation, transform.forward().as_vec3(), 10.0) {
+            let block_coord = WorldVoxelCoord::from((res.voxel_pos + res.normal).as_vec3());
+
+            world.set_voxel(block_coord, Voxel::new(1));
+
+            let cell_coord = block_coord.cell_coord();
+            dirty_cells.by_coord.insert(cell_coord);
+
+            if block_coord.0.x == 0 {
+                dirty_cells.by_coord.insert(cell_coord.offset(IVec3::new(-1, 0, 0)));
+            }
+            else if block_coord.0.x == CELL_DIM as i32 {
+                dirty_cells.by_coord.insert(cell_coord.offset(IVec3::new(1, 0, 0)));
+            }
+
+            if block_coord.0.y == 0 {
+                dirty_cells.by_coord.insert(cell_coord.offset(IVec3::new(0, -1, 0)));
+            }
+            else if block_coord.0.y == CELL_DIM as i32 {
+                dirty_cells.by_coord.insert(cell_coord.offset(IVec3::new(0, 1, 0)));
+            }
+
+            if block_coord.0.z == 0 {
+                dirty_cells.by_coord.insert(cell_coord.offset(IVec3::new(0, 0, -1)));
+            }
+            else if block_coord.0.z == CELL_DIM as i32 {
+                dirty_cells.by_coord.insert(cell_coord.offset(IVec3::new(0, 0, 1)));
+            }
+        }
+    }
+}
+
+fn commit_dirty_cells(
+    mut dirty_cells: ResMut<DirtyCells>,
+    channel: Res<MeshChannel>,
+    world: Res<VoxelWorld>,
+) {
+    let pool = AsyncComputeTaskPool::get();
+
+    for cell_coord in dirty_cells.by_coord.drain() {
+         // TODO: For now I am cloning the Cell data, resulting in heap allocations. This can be avoided.
+        let sender = channel.sender.clone();
+        let cell = world.get_cell(cell_coord).clone();
+        pool.spawn(async move {
+            let _ = sender.send((create_cell_mesh(cell, cell_coord), cell_coord));
+        }).detach();
+    }
 }

@@ -4,9 +4,6 @@ use crate::core::column::CELL_DIM;
 use crate::core::world::WORLD_SIZE;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct WorldVoxelCoord(pub IVec3);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LocalVoxelCoord(pub IVec3);
 
 #[derive(Eq, PartialEq, Hash, Copy, Clone)]
@@ -46,7 +43,15 @@ impl CellCoord {
     }
 
     pub fn index(&self) -> usize { self.index }
+
+    pub fn offset(&self, by: IVec3) -> Self {
+        Self::new(ColumnCoord::new(self.column.0.x + by.x, self.column.0.y + by.z), 
+            (self.index as i32 + by.y) as usize)
+    }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct WorldVoxelCoord(pub IVec3);
 
 impl WorldVoxelCoord {
     pub fn new(x: i32, y: i32, z: i32) -> Self {
