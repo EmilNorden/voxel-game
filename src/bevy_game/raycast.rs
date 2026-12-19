@@ -4,11 +4,17 @@ use crate::{
     bevy_game::world::VoxelWorld, core::{column::{CELL_DIM, Voxel}, coords::{CellCoord, ColumnCoord, WorldVoxelCoord}}
 };
 
+#[derive(Resource)]
+pub enum HighlightedVoxel {
+    None,
+    Some((Voxel, WorldVoxelCoord))
+}
+
 struct RaycastPlugin;
 
 impl Plugin for RaycastPlugin {
     fn build(&self, app: &mut App) {
-        
+        app.insert_resource(HighlightedVoxel::None);
     }
 }
 
