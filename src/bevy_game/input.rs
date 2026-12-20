@@ -5,6 +5,7 @@ pub struct InputActions {
     pub place_block: bool,
     pub look_delta: Vec2,
     pub movement_axis: Vec2,
+    pub jump: bool,
     pub quit: bool,
 }
 
@@ -57,5 +58,6 @@ fn handle_keyboard_input(
     }
 
     input_actions.movement_axis = movement_axis;
+    input_actions.jump = keyboard_input.pressed(KeyCode::Space);
     input_actions.quit = keyboard_input.pressed(KeyCode::Escape);
 }

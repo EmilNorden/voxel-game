@@ -1,6 +1,6 @@
 use bevy::math::{IVec2, IVec3, Vec3};
 
-use crate::core::column::CELL_DIM;
+use crate::core::column::{CELL_COUNT, CELL_DIM};
 use crate::core::world::WORLD_SIZE;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -33,8 +33,18 @@ pub struct CellCoord
     index: usize,
 }
 
+impl std::fmt::Display for CellCoord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Column: [{}, {}], Cell: {}", self.column.0.x, self.column.0.y, self.index)
+    }
+}
+
 impl CellCoord {
-    pub fn new(column: ColumnCoord, index: usize) -> Self {
+    pub fn new(column: ColumnCoord, mut index: usize) -> Self {
+        if index >= CELL_COUNT {
+            index = CELL_COUNT - 1;
+            println!("WARNING: Tried to set index out of bounds")
+        }
         Self { column, index }
     }
 
@@ -73,11 +83,21 @@ impl WorldVoxelCoord {
 
         LocalVoxelCoord::new(voxel_x, voxel_y, voxel_z)
     }
+
+    pub fn offset(&self, by: IVec3) -> Self {
+        WorldVoxelCoord::from(self.0 + by)
+    }
 }
 
 impl From<Vec3> for WorldVoxelCoord {
     fn from(value: Vec3) -> Self {
         Self::new(value.x as i32, value.y as i32, value.z as i32)
+    }
+}
+
+impl From<IVec3> for WorldVoxelCoord {
+    fn from(value: IVec3) -> Self {
+        Self::new(value.x, value.y, value.z)
     }
 }
 

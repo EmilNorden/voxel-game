@@ -1,10 +1,10 @@
 use bevy::{
-    asset::RenderAssetUsages, mesh::{Indices, PrimitiveTopology}, platform::collections::{HashMap, HashSet}, prelude::*, tasks::AsyncComputeTaskPool,
+    platform::collections::{HashMap, HashSet}, prelude::*, tasks::AsyncComputeTaskPool,
 };
 
 use crossbeam_channel::{Sender, Receiver};
 
-use crate::{bevy_game::{input::InputActions, mesh::generate_mesh_for_cell, player::PlayerFpsCamera, raycast::VoxelHit}, core::{column::{CELL_DIM, Cell, Voxel}, coords::{CellCoord, WorldVoxelCoord}}};
+use crate::{bevy_game::{input::InputActions, mesh::generate_mesh_for_cell, physics::Grounded, player::{PlayerBody, PlayerFpsCamera}, raycast::VoxelHit}, core::{column::{CELL_DIM, Cell, Voxel}, coords::{CellCoord, WorldVoxelCoord}}};
 
 #[derive(Component)]
 pub struct CustomUV;
@@ -22,10 +22,16 @@ impl Plugin for WorldPlugin {
         app.insert_resource(VoxelWorld::empty());
         app.insert_resource(ActiveChunkMeshes::new());
         app.insert_resource(LoadingChunkMeshes::new());
+        app.insert_resource(VoxelPlacementCooldown { in_seconds: 0.0 });
         app.insert_resource(DirtyCells::new());
         app.add_systems(Startup, (setup_channel, setup));
-        app.add_systems(Update, (voxel_manipulation, load_chunk_meshes, new_mesh_loaded, update_debug_text, commit_dirty_cells));
+        app.add_systems(Update, (voxel_manipulation, load_meshes_in_player_radius, new_mesh_loaded, update_debug_text, commit_dirty_cells));
     }
+}
+
+#[derive(Resource)]
+pub struct VoxelPlacementCooldown {
+    pub in_seconds: f32,
 }
 
 #[derive(Resource)]
@@ -38,16 +44,20 @@ impl VoxelWorld {
         self.world.get_cell(coord)
     }
 
+    pub fn get_voxel(&self, coord: WorldVoxelCoord) -> Voxel {
+        self.world.get_voxel(coord)
+    }
+
     fn set_voxel(&mut self, coord: WorldVoxelCoord, voxel: Voxel) {
         self.world.set_voxel(coord, voxel);
     }
 
-    pub fn ray_cast(&self, ray_origin: Vec3, ray_dir: Vec3, max_dist: f32) -> Option<(Voxel, WorldVoxelCoord)> {
-        self.world.ray_cast(ray_origin, ray_dir, max_dist)
+    pub fn ray_cast(&self, ray_origin: Vec3, ray_dir: Vec3, max_dist: f32) -> Option<VoxelHit> {
+        crate::bevy_game::raycast::raycast_voxels(&self.world, ray_origin, ray_dir, max_dist)
     }
 
-    pub fn ray_cast2(&self, ray_origin: Vec3, ray_dir: Vec3, max_dist: f32) -> Option<VoxelHit> {
-        crate::bevy_game::raycast::raycast_voxels(&self.world, ray_origin, ray_dir, max_dist)
+    pub fn is_empty(&self, coord: WorldVoxelCoord) -> bool {
+        self.get_voxel(coord).is_empty()
     }
 }
 
@@ -162,23 +172,21 @@ fn new_mesh_loaded(
 
         
         if let Some(old_entity) = active_meshes.by_coord.remove(&cell_coord) {
-            println!("Previous mesh despawned!");
             commands.entity(old_entity).try_despawn();
         }
-        println!("Another mesh loaded!");
         active_meshes.by_coord.insert(cell_coord, entity);
     }
 }
 
-fn load_chunk_meshes(
-    transform: Single<&Transform, With<PlayerFpsCamera>>,
+fn load_meshes_in_player_radius(
+    transform: Single<&GlobalTransform, With<PlayerFpsCamera>>,
     active_meshes: Res<ActiveChunkMeshes>,
     mut loading_chunk_meshes: ResMut<LoadingChunkMeshes>,
     channel: Res<MeshChannel>,
     world: Res<VoxelWorld>,
 ) {
-    let transform: &Transform = transform.into_inner();
-    let world_coordinate = WorldVoxelCoord::from(transform.translation);
+    let transform: &GlobalTransform = transform.into_inner();
+    let world_coordinate = WorldVoxelCoord::from(transform.translation());
 
     let cell_coord = world_coordinate.cell_coord();
 
@@ -192,6 +200,7 @@ fn load_chunk_meshes(
         let sender = channel.sender.clone();
         let cell = world.get_cell(cell_coord).clone();
 
+        println!("Loading mesh for cell {}", cell_coord);
         // TODO: For now I am cloning the Cell data, resulting in heap allocations. This can be avoided.
         pool.spawn(async move {
             let _ = sender.send((create_cell_mesh(cell, cell_coord), cell_coord));
@@ -211,16 +220,16 @@ fn create_cell_mesh(cell: Cell, cell_coord: CellCoord) -> Mesh {
 }
 
 fn update_debug_text(
-    transform: Single<&Transform, With<PlayerFpsCamera>>,
+    cam_transform: Single<&GlobalTransform, With<PlayerFpsCamera>>,
+    player: Single<&Grounded, With<PlayerBody>>,
     mut pos_text: Single<&mut Text, With<DebugText>>,
-    //mut lookat_text: Single<&mut Text, With<LookatText>>,
     world: Res<VoxelWorld>,
 ) {
-    let mut debug_text = format!("Pos: X: {:.2}, Y: {:.2}, Z: {:.2}\nDir:X: {:.2}, Y: {:.2}, Z: {:.2} ",
-        transform.translation.x, transform.translation.y, transform.translation.z,
-        transform.forward().x, transform.forward().y, transform.forward().z);
+    let mut debug_text = format!("Pos: X: {:.2}, Y: {:.2}, Z: {:.2}\nDir:X: {:.2}, Y: {:.2}, Z: {:.2}\nGrounded: {}",
+        cam_transform.translation().x, cam_transform.translation().y, cam_transform.translation().z,
+        cam_transform.forward().x, cam_transform.forward().y, cam_transform.forward().z, player.0);
 
-    if let Some(res) = world.ray_cast2(transform.translation, transform.forward().as_vec3(), 10.0) {
+    if let Some(res) = world.ray_cast(cam_transform.translation(), cam_transform.forward().as_vec3(), 10.0) {
         debug_text += &format!("\nLooking at {} (X: {:.2}, Y: {:.2}, Z: {:.2})", res.voxel, res.voxel_pos.x, res.voxel_pos.y, res.voxel_pos.z);
     }
     
@@ -229,13 +238,20 @@ fn update_debug_text(
 }
 
 fn voxel_manipulation(
-    transform: Single<&Transform, With<PlayerFpsCamera>>,
+    transform: Single<&GlobalTransform, With<PlayerFpsCamera>>,
     mut world: ResMut<VoxelWorld>,
     input_actions: Res<InputActions>,
     mut dirty_cells: ResMut<DirtyCells>,
+    mut cooldown: ResMut<VoxelPlacementCooldown>,
+    time: Res<Time>,
 ) {
+    if cooldown.in_seconds > 0.0 {
+        cooldown.in_seconds -= time.delta_secs();
+        return;
+    }
+
     if input_actions.place_block {
-        if let Some(res) = world.ray_cast2(transform.translation, transform.forward().as_vec3(), 10.0) {
+        if let Some(res) = world.ray_cast(transform.translation(), transform.forward().as_vec3(), 10.0) {
             let block_coord = WorldVoxelCoord::from((res.voxel_pos + res.normal).as_vec3());
 
             world.set_voxel(block_coord, Voxel::new(1));
@@ -263,6 +279,8 @@ fn voxel_manipulation(
             else if block_coord.0.z == CELL_DIM as i32 {
                 dirty_cells.by_coord.insert(cell_coord.offset(IVec3::new(0, 0, 1)));
             }
+
+            cooldown.in_seconds = 0.5;
         }
     }
 }

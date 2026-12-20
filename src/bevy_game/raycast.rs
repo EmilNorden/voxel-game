@@ -1,27 +1,8 @@
 use bevy::prelude::*;
 
 use crate::{
-    bevy_game::world::VoxelWorld, core::{column::{CELL_DIM, Voxel}, coords::{CellCoord, ColumnCoord, WorldVoxelCoord}}
+    core::{column::{CELL_DIM, Voxel}, coords::{CellCoord, ColumnCoord, WorldVoxelCoord}}
 };
-
-#[derive(Resource)]
-pub enum HighlightedVoxel {
-    None,
-    Some((Voxel, WorldVoxelCoord))
-}
-
-struct RaycastPlugin;
-
-impl Plugin for RaycastPlugin {
-    fn build(&self, app: &mut App) {
-        app.insert_resource(HighlightedVoxel::None);
-    }
-}
-
-
-fn raycast(world: Res<VoxelWorld>) {
-    
-}
 
 struct DdaStepper {
     pub coord: IVec3,
@@ -50,10 +31,6 @@ impl DdaStepper {
                 t_delta[axis] = cell_size / -d;
                 t_max[axis] = (origin[axis] - s) / -d;
             }
-
-            if t_max[axis] < 0.0 {
-                println!("negative!");
-            }
         }
 
         Self {
@@ -80,9 +57,7 @@ impl DdaStepper {
 
         let mut normal = IVec3::ZERO;
         normal[axis] = -self.step[axis];
-        if t_hit < 0.0 {
-            println!("negative");
-        }
+
         (normal, t_hit)
     }
 }
@@ -190,9 +165,7 @@ pub fn raycast_voxels(
         }
 
         let (next_normal, next_t) = cell_dda.step();
-        if next_t < 0.0 {
-            println!("negative?");
-        }
+        
         current_cell = cell_dda.coord;
         cell_entry_normal = next_normal;
         cell_entry_t = next_t;

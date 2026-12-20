@@ -65,6 +65,176 @@ pub fn generate_mesh_for_cell(cell: &Cell) -> Mesh {
                             vertex_count + 2
                         ]);
                     }
+
+                    // BOTTOM FACE
+                    if !is_voxel_opaque(cell, x, y-1, z) {
+                        let x = x as f32;
+                        let y = y as f32;
+                        let z = z as f32;
+                        let vertex_count = vertices.len() as u32;
+                        vertices.extend_from_slice(&[
+                            [0.0 + x, 0.0 + y, 0.0 + z],
+                            [1.0 + x, 0.0 + y, 0.0 + z],
+                            [1.0 + x, 0.0 + y, 1.0 + z],
+                            [0.0 + x, 0.0 + y, 1.0 + z],
+                        ]);
+
+                        uvs.extend_from_slice(&[
+                            [0.0, 0.45], [0.0, 0.25], [1.0, 0.25], [1.0, 0.45]
+                        ]);
+
+                        normals.extend_from_slice(&[
+                            [0.0, -1.0, 0.0],
+                            [0.0, -1.0, 0.0],
+                            [0.0, -1.0, 0.0],
+                            [0.0, -1.0, 0.0],
+                        ]);
+
+                        indices.extend_from_slice(&[
+                            vertex_count + 0,
+                            vertex_count + 1,
+                            vertex_count + 3,
+                            vertex_count + 1,
+                            vertex_count + 2,
+                            vertex_count + 3
+                        ]);
+                    }
+
+                    // RIGHT FACE
+                    if !is_voxel_opaque(cell, x+1, y, z) {
+                        let x = x as f32;
+                        let y = y as f32;
+                        let z = z as f32;
+                        let vertex_count = vertices.len() as u32;
+                        vertices.extend_from_slice(&[
+                            [1.0 + x, 0.0 + y, 0.0 + z],
+                            [1.0 + x, 0.0 + y, 1.0 + z],
+                            [1.0 + x, 1.0 + y, 1.0 + z],
+                            [1.0 + x, 1.0 + y, 0.0 + z],
+                        ]);
+
+                        uvs.extend_from_slice(&[
+                            [1.0, 0.45], [0.0, 0.45], [0.0, 0.2], [1.0, 0.2]
+                        ]);
+
+                        normals.extend_from_slice(&[
+                            [1.0, 0.0, 0.0],
+                            [1.0, 0.0, 0.0],
+                            [1.0, 0.0, 0.0],
+                            [1.0, 0.0, 0.0],
+                        ]);
+
+                        indices.extend_from_slice(&[
+                            vertex_count + 0,
+                            vertex_count + 3,
+                            vertex_count + 1,
+                            vertex_count + 1,
+                            vertex_count + 3,
+                            vertex_count + 2
+                        ]);
+                    }
+
+                    // LEFT FACE
+                    if !is_voxel_opaque(cell, x-1, y, z) {
+                        let x = x as f32;
+                        let y = y as f32;
+                        let z = z as f32;
+                        let vertex_count = vertices.len() as u32;
+                        vertices.extend_from_slice(&[
+                            [0.0 + x, 0.0 + y, 0.0 + z],
+                            [0.0 + x, 0.0 + y, 1.0 + z],
+                            [0.0 + x, 1.0 + y, 1.0 + z],
+                            [0.0 + x, 1.0 + y, 0.0 + z],
+                        ]);
+
+                        uvs.extend_from_slice(&[
+                            [1.0, 0.45], [0.0, 0.45], [0.0, 0.2], [1.0, 0.2],
+                        ]);
+
+                        normals.extend_from_slice(&[
+                            [-1.0, 0.0, 0.0],
+                            [-1.0, 0.0, 0.0],
+                            [-1.0, 0.0, 0.0],
+                            [-1.0, 0.0, 0.0],
+                        ]);
+
+                        indices.extend_from_slice(&[
+                            vertex_count + 0,
+                            vertex_count + 1,
+                            vertex_count + 3,
+                            vertex_count + 1,
+                            vertex_count + 2,
+                            vertex_count + 3
+                        ]);
+                    }
+
+                    // BACK_FACE
+                    if !is_voxel_opaque(cell, x, y, z+1) {
+                        let x = x as f32;
+                        let y = y as f32;
+                        let z = z as f32;
+                        let vertex_count = vertices.len() as u32;
+                        vertices.extend_from_slice(&[
+                            [0.0 + x, 0.0 + y, 1.0 + z],
+                            [0.0 + x, 1.0 + y, 1.0 + z],
+                            [1.0 + x, 1.0 + y, 1.0 + z],
+                            [1.0 + x, 0.0 + y, 1.0 + z],
+                        ]);
+
+                        uvs.extend_from_slice(&[
+                            [0.0, 0.45], [0.0, 0.2], [1.0, 0.2], [1.0, 0.45]
+                        ]);
+
+                        normals.extend_from_slice(&[
+                            [0.0, 0.0, 1.0],
+                            [0.0, 0.0, 1.0],
+                            [0.0, 0.0, 1.0],
+                            [0.0, 0.0, 1.0],
+                        ]);
+
+                        indices.extend_from_slice(&[
+                            vertex_count + 0,
+                            vertex_count + 3,
+                            vertex_count + 1,
+                            vertex_count + 1,
+                            vertex_count + 3,
+                            vertex_count + 2
+                        ]);
+                    }
+
+                    // FRONT FACE
+                    if !is_voxel_opaque(cell, x, y, z-1) {
+                        let x = x as f32;
+                        let y = y as f32;
+                        let z = z as f32;
+                        let vertex_count = vertices.len() as u32;
+                        vertices.extend_from_slice(&[
+                            [0.0 + x, 0.0 + y, 0.0 + z],
+                            [0.0 + x, 1.0 + y, 0.0 + z],
+                            [1.0 + x, 1.0 + y, 0.0 + z],
+                            [1.0 + x, 0.0 + y, 0.0 + z],
+                        ]);
+
+                        uvs.extend_from_slice(&[
+                            [0.0, 0.45], [0.0, 0.2], [1.0, 0.2], [1.0, 0.45]
+                        ]);
+
+                        normals.extend_from_slice(&[
+                            [0.0, 0.0, -1.0],
+                            [0.0, 0.0, -1.0],
+                            [0.0, 0.0, -1.0],
+                            [0.0, 0.0, -1.0],
+                        ]);
+
+                        indices.extend_from_slice(&[
+                            vertex_count + 0,
+                            vertex_count + 1,
+                            vertex_count + 3,
+                            vertex_count + 1,
+                            vertex_count + 2,
+                            vertex_count + 3
+                        ]);
+                    }
                 }
             }
         }

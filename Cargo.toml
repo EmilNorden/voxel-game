@@ -10,6 +10,6 @@ edition = "2024"
 # opt-level = 3
 
 [dependencies]
-bevy = "0.20.1"
+bevy = {version = "0.20.1", features = ["debug"]}
 crossbeam-channel = "0.5.17"
 voxel-traversal = "0.4.0"

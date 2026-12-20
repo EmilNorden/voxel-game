@@ -1,15 +1,5 @@
-use std::f32::consts::FRAC_PI_2;
 
-use bevy::{
-    asset::RenderAssetUsages,
-    mesh::{Indices, VertexAttributeValues},
-    prelude::*,
-    render::render_resource::PrimitiveTopology,
-    input::mouse::AccumulatedMouseMotion,
-    window::{CursorGrabMode, CursorOptions},
-};
-
-use crate::bevy_game::{player::PlayerFpsCamera, world::CustomUV};
+use bevy::prelude::*;
 
 mod core;
 mod bevy_game;
@@ -17,14 +7,11 @@ mod bevy_game;
 fn setup(mut commands: Commands) {
     //TODO: This shouldnt be here.
     // Transform for the camera and lighting, looking at (0,0,0) (the position of the mesh).
-    let camera_and_light_transform =
-        Transform::from_xyz(1.8, 1.8, 1.8).looking_at(Vec3::ZERO, Vec3::Y);
-
-    // Camera in 3D space.
-    commands.spawn((Camera3d::default(), camera_and_light_transform, PlayerFpsCamera));
+   let light_transform =
+        Transform::from_xyz(2.5, 2.5, 2.5).looking_at(Vec3::ZERO, Vec3::Y);
 
     // Light up the scene.
-    commands.spawn((PointLight::default(), camera_and_light_transform));
+    commands.spawn((DirectionalLight::default(), light_transform));
 }
 
 fn main() {
@@ -33,7 +20,8 @@ fn main() {
         .add_plugins((
             bevy_game::world::WorldPlugin,
             bevy_game::input::InputPlugin,
-            bevy_game::player::PlayerPlugin))
+            bevy_game::player::PlayerPlugin,
+            bevy_game::physics::PhysicsPlugin))
         .add_systems(Startup, setup)
         .run();
 }
