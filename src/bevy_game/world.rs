@@ -1,10 +1,25 @@
 use bevy::{
-    platform::collections::{HashMap, HashSet}, prelude::*, tasks::AsyncComputeTaskPool,
+    platform::collections::{HashMap, HashSet},
+    prelude::*,
+    tasks::AsyncComputeTaskPool,
 };
 
-use crossbeam_channel::{Sender, Receiver};
+use crossbeam_channel::{Receiver, Sender};
 
-use crate::{bevy_game::{input::InputActions, mesh::generate_mesh_for_cell, physics::Grounded, player::{PlayerBody, PlayerFpsCamera}, raycast::VoxelHit}, core::{column::{CELL_DIM, Cell, Voxel}, coords::{CellCoord, WorldVoxelCoord}}};
+use crate::{
+    bevy_game::{
+        input::InputActions,
+        mesh::generate_mesh_for_cell,
+        physics::Grounded,
+        player::{PlayerBody, PlayerFpsCamera},
+        raycast::VoxelHit,
+    },
+    core::{
+        column::{CELL_COUNT, CELL_DIM, Cell, Voxel},
+        coords::{CellCoord, ColumnCoord, WorldVoxelCoord},
+        terrain::PerlinTerrainGenerator,
+    },
+};
 
 #[derive(Component)]
 pub struct CustomUV;
@@ -19,13 +34,22 @@ pub struct WorldPlugin;
 
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(VoxelWorld::empty());
+        app.insert_resource(VoxelWorld::new(0));
         app.insert_resource(ActiveChunkMeshes::new());
         app.insert_resource(LoadingChunkMeshes::new());
         app.insert_resource(VoxelPlacementCooldown { in_seconds: 0.0 });
         app.insert_resource(DirtyCells::new());
         app.add_systems(Startup, (setup_channel, setup));
-        app.add_systems(Update, (voxel_manipulation, load_meshes_in_player_radius, new_mesh_loaded, update_debug_text, commit_dirty_cells));
+        app.add_systems(
+            Update,
+            (
+                voxel_manipulation,
+                load_meshes_in_player_radius,
+                new_mesh_loaded,
+                update_debug_text,
+                commit_dirty_cells,
+            ),
+        );
     }
 }
 
@@ -40,11 +64,24 @@ pub struct VoxelWorld {
 }
 
 impl VoxelWorld {
-    fn get_cell(&self, coord: CellCoord) -> &Cell {
+    pub fn new(seed: u32) -> Self {
+        let generator = PerlinTerrainGenerator::new(seed);
+        Self {
+            world: crate::core::world::World::generate_from(&generator),
+        }
+    }
+
+    pub fn empty() -> Self {
+        Self {
+            world: crate::core::world::World::empty(),
+        }
+    }
+
+    fn get_cell(&self, coord: CellCoord) -> Option<&Cell> {
         self.world.get_cell(coord)
     }
 
-    pub fn get_voxel(&self, coord: WorldVoxelCoord) -> Voxel {
+    pub fn get_voxel(&self, coord: WorldVoxelCoord) -> Option<Voxel> {
         self.world.get_voxel(coord)
     }
 
@@ -57,7 +94,23 @@ impl VoxelWorld {
     }
 
     pub fn is_empty(&self, coord: WorldVoxelCoord) -> bool {
-        self.get_voxel(coord).is_empty()
+        if let Some(voxel) = self.get_voxel(coord) {
+            voxel.is_empty()
+        } else {
+            true // Treat out of bounds as empty for simplicity
+        }
+    }
+
+    pub fn height_at(&self, x: i32, z: i32) -> i32 {
+        for y in (0..CELL_COUNT * CELL_DIM).rev() {
+            let coord = WorldVoxelCoord::new(x, y as i32, z);
+            if let Some(voxel) = self.get_voxel(coord) {
+                if !voxel.is_empty() {
+                    return y as i32;
+                }
+            }
+        }
+        0
     }
 }
 
@@ -68,7 +121,9 @@ pub struct ActiveChunkMeshes {
 
 impl ActiveChunkMeshes {
     pub fn new() -> Self {
-        Self { by_coord: HashMap::new() }
+        Self {
+            by_coord: HashMap::new(),
+        }
     }
 
     fn is_active(&self, coord: CellCoord) -> bool {
@@ -83,7 +138,9 @@ pub struct DirtyCells {
 
 impl DirtyCells {
     pub fn new() -> Self {
-        Self { by_coord: HashSet::new() }
+        Self {
+            by_coord: HashSet::new(),
+        }
     }
 }
 
@@ -93,22 +150,17 @@ pub struct LoadingChunkMeshes {
 }
 
 impl LoadingChunkMeshes {
-    pub fn new() -> Self { Self { by_coord: HashSet::new() }}
+    pub fn new() -> Self {
+        Self {
+            by_coord: HashSet::new(),
+        }
+    }
 }
 
 #[derive(Resource)]
 pub struct MeshChannel {
-    pub sender: Sender<(Mesh, CellCoord)>,
-    pub receiver: Receiver<(Mesh, CellCoord)>,
-}
-
-
-impl VoxelWorld {
-    pub fn empty() -> Self {
-        Self {
-            world: crate::core::world::World::empty(),
-        }
-    }
+    pub sender: Sender<(Option<Mesh>, CellCoord)>,
+    pub receiver: Receiver<(Option<Mesh>, CellCoord)>,
 }
 
 fn setup(mut commands: Commands) {
@@ -151,30 +203,37 @@ fn new_mesh_loaded(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut active_meshes: ResMut<ActiveChunkMeshes>,
-    asset_server: Res<AssetServer>) {
-    for (mesh, cell_coord) in channel.receiver.try_iter() {
-    
-        let custom_texture_handle: Handle<Image> = asset_server.load("textures/array_texture.png");
-        let mesh_handle = meshes.add(mesh);
-        let entity = commands.spawn((
-            Mesh3d(mesh_handle),
-            MeshMaterial3d(materials.add(StandardMaterial {
-                base_color_texture: Some(custom_texture_handle),
-                ..default()
-            })),
-            CustomUV,
-        )).id();
+    asset_server: Res<AssetServer>,
+) {
+    for (maybe_mesh, cell_coord) in channel.receiver.try_iter() {
+        if let Some(mesh) = maybe_mesh {
+            let custom_texture_handle: Handle<Image> =
+                asset_server.load("textures/array_texture.png");
+            let mesh_handle = meshes.add(mesh);
 
-        /*MeshMaterial3d(materials.add(StandardMaterial {
+            let entity = commands
+                .spawn((
+                    Mesh3d(mesh_handle),
+                    MeshMaterial3d(materials.add(StandardMaterial {
+                        base_color_texture: Some(custom_texture_handle),
+                        ..default()
+                    })),
+                    CustomUV,
+                ))
+                .id();
+
+            /*MeshMaterial3d(materials.add(StandardMaterial {
                 base_color_texture: Some(custom_texture_handle),
                 ..default()
             })), */
 
-        
-        if let Some(old_entity) = active_meshes.by_coord.remove(&cell_coord) {
-            commands.entity(old_entity).try_despawn();
+            if let Some(old_entity) = active_meshes.by_coord.remove(&cell_coord) {
+                commands.entity(old_entity).try_despawn();
+            }
+            active_meshes.by_coord.insert(cell_coord, entity);
+        } else {
+            println!("Mesh for {} contained no vertices", cell_coord);
         }
-        active_meshes.by_coord.insert(cell_coord, entity);
     }
 }
 
@@ -188,35 +247,54 @@ fn load_meshes_in_player_radius(
     let transform: &GlobalTransform = transform.into_inner();
     let world_coordinate = WorldVoxelCoord::from(transform.translation());
 
-    let cell_coord = world_coordinate.cell_coord();
+    const RADIUS: i32 = 10;
 
-    if  !loading_chunk_meshes.by_coord.contains(&cell_coord) && 
-        !active_meshes.is_active(cell_coord) {
+    let player_cell_coord = world_coordinate.cell_coord();
+    let player_column_coord = player_cell_coord.column_coord();
+    for z in -RADIUS..=RADIUS {
+        for x in -RADIUS..=RADIUS {
+            let column_coord = player_column_coord.offset(IVec2::new(x, z));
+            for y in 0..CELL_COUNT {
+                let cell_coord = CellCoord::new(column_coord, y);
 
-        loading_chunk_meshes.by_coord.insert(cell_coord);
+                if !loading_chunk_meshes.by_coord.contains(&cell_coord)
+                    && !active_meshes.is_active(cell_coord)
+                {
+                    loading_chunk_meshes.by_coord.insert(cell_coord);
 
-        let pool = AsyncComputeTaskPool::get();
+                    let pool = AsyncComputeTaskPool::get();
 
-        let sender = channel.sender.clone();
-        let cell = world.get_cell(cell_coord).clone();
+                    let sender = channel.sender.clone();
+                    let cell = world.get_cell(cell_coord).clone();
 
-        println!("Loading mesh for cell {}", cell_coord);
-        // TODO: For now I am cloning the Cell data, resulting in heap allocations. This can be avoided.
-        pool.spawn(async move {
-            let _ = sender.send((create_cell_mesh(cell, cell_coord), cell_coord));
-        }).detach();
-
+                    if let Some(cell) = world.get_cell(cell_coord) {
+                        let cell = cell.clone();
+                        println!("Loading mesh for cell {}", cell_coord);
+                        // TODO: For now I am cloning the Cell data, resulting in heap allocations. This can be avoided.
+                        pool.spawn(async move {
+                            let _ = sender.send((create_cell_mesh(cell, cell_coord), cell_coord));
+                        })
+                        .detach();
+                    }
+                }
+            }
+        }
     }
-
 }
 
-fn create_cell_mesh(cell: Cell, cell_coord: CellCoord) -> Mesh {
+fn create_cell_mesh(cell: Cell, cell_coord: CellCoord) -> Option<Mesh> {
     let column_coord = cell_coord.column_coord();
-    let offset = Vec3::new(column_coord.0.x as f32 * 16.0, cell_coord.index() as f32 * 16.0, column_coord.0.y as f32 * 16.0);
+    let offset = Vec3::new(
+        column_coord.0.x as f32 * 16.0,
+        cell_coord.index() as f32 * 16.0,
+        column_coord.0.y as f32 * 16.0,
+    );
     let mut mesh = generate_mesh_for_cell(&cell);
-    mesh.translate_by(offset);
 
-    mesh
+    mesh.map(|mut x| {
+        x.translate_by(offset);
+        x
+    })
 }
 
 fn update_debug_text(
@@ -225,16 +303,29 @@ fn update_debug_text(
     mut pos_text: Single<&mut Text, With<DebugText>>,
     world: Res<VoxelWorld>,
 ) {
-    let mut debug_text = format!("Pos: X: {:.2}, Y: {:.2}, Z: {:.2}\nDir:X: {:.2}, Y: {:.2}, Z: {:.2}\nGrounded: {}",
-        cam_transform.translation().x, cam_transform.translation().y, cam_transform.translation().z,
-        cam_transform.forward().x, cam_transform.forward().y, cam_transform.forward().z, player.0);
+    let mut debug_text = format!(
+        "Pos: X: {:.2}, Y: {:.2}, Z: {:.2}\nDir:X: {:.2}, Y: {:.2}, Z: {:.2}\nGrounded: {}",
+        cam_transform.translation().x,
+        cam_transform.translation().y,
+        cam_transform.translation().z,
+        cam_transform.forward().x,
+        cam_transform.forward().y,
+        cam_transform.forward().z,
+        player.0
+    );
 
-    if let Some(res) = world.ray_cast(cam_transform.translation(), cam_transform.forward().as_vec3(), 10.0) {
-        debug_text += &format!("\nLooking at {} (X: {:.2}, Y: {:.2}, Z: {:.2})", res.voxel, res.voxel_pos.x, res.voxel_pos.y, res.voxel_pos.z);
+    if let Some(res) = world.ray_cast(
+        cam_transform.translation(),
+        cam_transform.forward().as_vec3(),
+        10.0,
+    ) {
+        debug_text += &format!(
+            "\nLooking at {} (X: {:.2}, Y: {:.2}, Z: {:.2})",
+            res.voxel, res.voxel_pos.x, res.voxel_pos.y, res.voxel_pos.z
+        );
     }
-    
+
     pos_text.0 = debug_text;
-    
 }
 
 fn voxel_manipulation(
@@ -251,33 +342,52 @@ fn voxel_manipulation(
     }
 
     if input_actions.place_block {
-        if let Some(res) = world.ray_cast(transform.translation(), transform.forward().as_vec3(), 10.0) {
-            let block_coord = WorldVoxelCoord::from((res.voxel_pos + res.normal).as_vec3());
+        if let Some(res) =
+            world.ray_cast(transform.translation(), transform.forward().as_vec3(), 10.0)
+        {
+            let block_coord = if input_actions.special {
+                let block_coord = WorldVoxelCoord::from(res.voxel_pos.as_vec3());
+                world.set_voxel(block_coord, Voxel::EMPTY);
 
-            world.set_voxel(block_coord, Voxel::new(1));
+                block_coord
+            } else {
+                let block_coord = WorldVoxelCoord::from((res.voxel_pos + res.normal).as_vec3());
+                world.set_voxel(block_coord, Voxel::new(1));
+
+                block_coord
+            };
 
             let cell_coord = block_coord.cell_coord();
             dirty_cells.by_coord.insert(cell_coord);
 
             if block_coord.0.x == 0 {
-                dirty_cells.by_coord.insert(cell_coord.offset(IVec3::new(-1, 0, 0)));
-            }
-            else if block_coord.0.x == CELL_DIM as i32 {
-                dirty_cells.by_coord.insert(cell_coord.offset(IVec3::new(1, 0, 0)));
+                dirty_cells
+                    .by_coord
+                    .insert(cell_coord.offset(IVec3::new(-1, 0, 0)));
+            } else if block_coord.0.x == CELL_DIM as i32 {
+                dirty_cells
+                    .by_coord
+                    .insert(cell_coord.offset(IVec3::new(1, 0, 0)));
             }
 
             if block_coord.0.y == 0 {
-                dirty_cells.by_coord.insert(cell_coord.offset(IVec3::new(0, -1, 0)));
-            }
-            else if block_coord.0.y == CELL_DIM as i32 {
-                dirty_cells.by_coord.insert(cell_coord.offset(IVec3::new(0, 1, 0)));
+                dirty_cells
+                    .by_coord
+                    .insert(cell_coord.offset(IVec3::new(0, -1, 0)));
+            } else if block_coord.0.y == CELL_DIM as i32 {
+                dirty_cells
+                    .by_coord
+                    .insert(cell_coord.offset(IVec3::new(0, 1, 0)));
             }
 
             if block_coord.0.z == 0 {
-                dirty_cells.by_coord.insert(cell_coord.offset(IVec3::new(0, 0, -1)));
-            }
-            else if block_coord.0.z == CELL_DIM as i32 {
-                dirty_cells.by_coord.insert(cell_coord.offset(IVec3::new(0, 0, 1)));
+                dirty_cells
+                    .by_coord
+                    .insert(cell_coord.offset(IVec3::new(0, 0, -1)));
+            } else if block_coord.0.z == CELL_DIM as i32 {
+                dirty_cells
+                    .by_coord
+                    .insert(cell_coord.offset(IVec3::new(0, 0, 1)));
             }
 
             cooldown.in_seconds = 0.5;
@@ -293,11 +403,14 @@ fn commit_dirty_cells(
     let pool = AsyncComputeTaskPool::get();
 
     for cell_coord in dirty_cells.by_coord.drain() {
-         // TODO: For now I am cloning the Cell data, resulting in heap allocations. This can be avoided.
+        // TODO: For now I am cloning the Cell data, resulting in heap allocations. This can be avoided.
         let sender = channel.sender.clone();
-        let cell = world.get_cell(cell_coord).clone();
-        pool.spawn(async move {
-            let _ = sender.send((create_cell_mesh(cell, cell_coord), cell_coord));
-        }).detach();
+        if let Some(cell) = world.get_cell(cell_coord) {
+            let cell = cell.clone();
+            pool.spawn(async move {
+                let _ = sender.send((create_cell_mesh(cell, cell_coord), cell_coord));
+            })
+            .detach();
+        }
     }
 }

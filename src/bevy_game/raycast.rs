@@ -1,7 +1,8 @@
 use bevy::prelude::*;
 
-use crate::{
-    core::{column::{CELL_DIM, Voxel}, coords::{CellCoord, ColumnCoord, WorldVoxelCoord}}
+use crate::core::{
+    column::{CELL_DIM, Voxel},
+    coords::{CellCoord, ColumnCoord, WorldVoxelCoord},
 };
 
 struct DdaStepper {
@@ -94,78 +95,90 @@ pub fn raycast_voxels(
             return None;
         }
 
-        let cell_coord = CellCoord::new(ColumnCoord::new(current_cell.x, current_cell.z), current_cell.y as usize);
-        match world.get_cell(cell_coord).storage() {
-            crate::core::column::CellStorage::Empty => {},
-            crate::core::column::CellStorage::Uniform(voxel) => {
-                // Nudge slightly inside the entered face so floor() picks the right voxel.
-                let entry_pos = origin + dir * (cell_entry_t + 1e-4).min(max_distance);
-                return Some(VoxelHit {
-                    voxel: *voxel,
-                    voxel_pos: entry_pos.floor().as_ivec3(),
-                    normal: cell_entry_normal,
-                    distance: cell_entry_t,
-                });
-            },
-            crate::core::column::CellStorage::Dense(_) => {
-                let entry_pos = origin + dir * (cell_entry_t + 1e-4).min(max_distance);
-                let mut voxel_pos = entry_pos.floor().as_ivec3();
-                let mut voxel_dda = DdaStepper::new(origin, dir, voxel_pos, 1.0);
-                let mut first_step = true;
-                let mut hit_normal = cell_entry_normal;
-                let mut hit_t = cell_entry_t;
+        let cell_coord = CellCoord::new(
+            ColumnCoord::new(current_cell.x, current_cell.z),
+            current_cell.y as usize,
+        );
+        if let Some(cell) = world.get_cell(cell_coord) {
+            match cell.storage() {
+                crate::core::column::CellStorage::Empty => {}
+                crate::core::column::CellStorage::Uniform(voxel) => {
+                    // Nudge slightly inside the entered face so floor() picks the right voxel.
+                    let entry_pos = origin + dir * (cell_entry_t + 1e-4).min(max_distance);
+                    return Some(VoxelHit {
+                        voxel: *voxel,
+                        voxel_pos: entry_pos.floor().as_ivec3(),
+                        normal: cell_entry_normal,
+                        distance: cell_entry_t,
+                    });
+                }
+                crate::core::column::CellStorage::Dense(_) => {
+                    let entry_pos = origin + dir * (cell_entry_t + 1e-4).min(max_distance);
+                    let mut voxel_pos = entry_pos.floor().as_ivec3();
+                    let mut voxel_dda = DdaStepper::new(origin, dir, voxel_pos, 1.0);
+                    let mut first_step = true;
+                    let mut hit_normal = cell_entry_normal;
+                    let mut hit_t = cell_entry_t;
 
-                loop {
-                    if hit_t > max_distance {
-                        return None;
-                    }
+                    loop {
+                        if hit_t > max_distance {
+                            return None;
+                        }
 
-                    let voxel = world.get_voxel(WorldVoxelCoord::new(voxel_pos.x, voxel_pos.y, voxel_pos.z));
-
-                    if !voxel.is_empty() {
-                        return Some(VoxelHit {
-                            voxel,
-                            voxel_pos,
-                            normal: hit_normal,
-                            distance: cell_entry_t
-                        });
-                        /*if let Some(shape_t) = world.intersect_voxel_shape(
-                            voxel_pos,
-                            origin,
-                            dir,
-                            hit_t.max(0.0),
-                            max_distance,
-                        ) {
-                            if shape_t <= max_distance {
+                        if let Some(voxel) = world.get_voxel(WorldVoxelCoord::new(
+                            voxel_pos.x,
+                            voxel_pos.y,
+                            voxel_pos.z,
+                        )) {
+                            if !voxel.is_empty() {
                                 return Some(VoxelHit {
+                                    voxel,
                                     voxel_pos,
                                     normal: hit_normal,
-                                    distance: shape_t,
+                                    distance: cell_entry_t,
                                 });
+                                /*if let Some(shape_t) = world.intersect_voxel_shape(
+                                    voxel_pos,
+                                    origin,
+                                    dir,
+                                    hit_t.max(0.0),
+                                    max_distance,
+                                ) {
+                                    if shape_t <= max_distance {
+                                        return Some(VoxelHit {
+                                            voxel_pos,
+                                            normal: hit_normal,
+                                            distance: shape_t,
+                                        });
+                                    }
+                                }*/
                             }
-                        }*/
-                    }
 
-                    let (step_normal, next_t) = voxel_dda.step();
-                    voxel_pos = voxel_dda.coord;
-                    hit_normal = if first_step && cell_entry_normal != IVec3::ZERO {
-                        cell_entry_normal
-                    } else {
-                        step_normal
-                    };
-                    first_step = false;
-                    hit_t = next_t;
+                            let (step_normal, next_t) = voxel_dda.step();
+                            voxel_pos = voxel_dda.coord;
+                            hit_normal = if first_step && cell_entry_normal != IVec3::ZERO {
+                                cell_entry_normal
+                            } else {
+                                step_normal
+                            };
+                            first_step = false;
+                            hit_t = next_t;
 
-                    // Exit inner loop as soon as we leave the 16x16x16 cell.
-                    if voxel_pos.div_euclid(IVec3::splat(CELL_DIM as i32)) != current_cell {
-                        break;
+                            // Exit inner loop as soon as we leave the 16x16x16 cell.
+                            if voxel_pos.div_euclid(IVec3::splat(CELL_DIM as i32)) != current_cell {
+                                break;
+                            }
+                        } else {
+                            // We are out of bounds.
+                            break;
+                        }
                     }
                 }
-            },
+            }
         }
 
         let (next_normal, next_t) = cell_dda.step();
-        
+
         current_cell = cell_dda.coord;
         cell_entry_normal = next_normal;
         cell_entry_t = next_t;

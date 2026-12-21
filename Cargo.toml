@@ -12,4 +12,4 @@ edition = "2024"
 [dependencies]
 bevy = {version = "0.20.1", features = ["debug"]}
 crossbeam-channel = "0.5.17"
-voxel-traversal = "0.4.0"
+noise = "0.9.0"

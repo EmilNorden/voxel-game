@@ -16,6 +16,7 @@ fn setup(mut commands: Commands) {
 
 fn main() {
     App::new()
+        .insert_resource(ClearColor(Color::srgb(0.5, 0.5, 0.9)))
         .add_plugins(DefaultPlugins)
         .add_plugins((
             bevy_game::world::WorldPlugin,

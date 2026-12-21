@@ -1,10 +1,7 @@
 use bevy::math::{IVec2, IVec3, Vec3};
 
 use crate::core::column::{CELL_COUNT, CELL_DIM};
-use crate::core::world::WORLD_SIZE;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct LocalVoxelCoord(pub IVec3);
+use crate::core::world::{MAX_COLUMN_XZ, MIN_COLUMN_XZ, WORLD_SIZE};
 
 #[derive(Eq, PartialEq, Hash, Copy, Clone)]
 pub struct ColumnCoord(pub IVec2);
@@ -14,28 +11,47 @@ impl ColumnCoord {
         Self(IVec2::new(x, z))
     }
 
+    fn is_within_bounds(&self) -> bool {
+        self.0.x >= MIN_COLUMN_XZ
+            && self.0.x <= MAX_COLUMN_XZ
+            && self.0.y >= MIN_COLUMN_XZ
+            && self.0.y <= MAX_COLUMN_XZ
+    }
+
     pub fn index(&self) -> usize {
         /* In order to calculate array index for a given chunks X/Z coordinates,
-         we must offset them by half the world size to keep the index non-negative. */ 
-         // TODO: Do I need to assert (at build time) that WORLD_SIZE is even?
-        const WORLD_OFFSET:i32 = (WORLD_SIZE as i32 / 2)-1;
-        let z = (self.0.y + WORLD_OFFSET) as usize;
-        let x = (self.0.x + WORLD_OFFSET) as usize;
+        we must offset them by half the world size to keep the index non-negative. */
+        // TODO: Do I need to assert (at build time) that WORLD_SIZE is even?
+        let z = (self.0.y - MIN_COLUMN_XZ) as usize;
+        let x = (self.0.x - MIN_COLUMN_XZ) as usize;
 
         z * WORLD_SIZE + x
+    }
+
+    pub fn from_index(index: usize) -> Self {
+        let z = (index / WORLD_SIZE) as i32 + MIN_COLUMN_XZ;
+        let x = (index % WORLD_SIZE) as i32 + MIN_COLUMN_XZ;
+        Self(IVec2::new(x, z))
+    }
+
+    pub fn offset(&self, by: IVec2) -> Self {
+        Self::new(self.0.x + by.x, self.0.y + by.y)
     }
 }
 
 #[derive(Eq, PartialEq, Hash, Copy, Clone)]
-pub struct CellCoord
-{
+pub struct CellCoord {
     column: ColumnCoord,
     index: usize,
 }
 
 impl std::fmt::Display for CellCoord {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Column: [{}, {}], Cell: {}", self.column.0.x, self.column.0.y, self.index)
+        write!(
+            f,
+            "Column: [{}, {}], Cell: {}",
+            self.column.0.x, self.column.0.y, self.index
+        )
     }
 }
 
@@ -43,7 +59,7 @@ impl CellCoord {
     pub fn new(column: ColumnCoord, mut index: usize) -> Self {
         if index >= CELL_COUNT {
             index = CELL_COUNT - 1;
-            println!("WARNING: Tried to set index out of bounds")
+            //println!("WARNING: Tried to set index out of bounds")
         }
         Self { column, index }
     }
@@ -52,11 +68,19 @@ impl CellCoord {
         self.column
     }
 
-    pub fn index(&self) -> usize { self.index }
+    pub fn index(&self) -> usize {
+        self.index
+    }
 
     pub fn offset(&self, by: IVec3) -> Self {
-        Self::new(ColumnCoord::new(self.column.0.x + by.x, self.column.0.y + by.z), 
-            (self.index as i32 + by.y) as usize)
+        Self::new(
+            ColumnCoord::new(self.column.0.x + by.x, self.column.0.y + by.z),
+            (self.index as i32 + by.y) as usize,
+        )
+    }
+
+    pub fn is_within_bounds(&self) -> bool {
+        self.index >= 0 && self.index < CELL_COUNT && self.column.is_within_bounds()
     }
 }
 
@@ -87,6 +111,19 @@ impl WorldVoxelCoord {
     pub fn offset(&self, by: IVec3) -> Self {
         WorldVoxelCoord::from(self.0 + by)
     }
+
+    pub fn is_within_bounds(&self) -> bool {
+        const MIN_XZ: i32 = MIN_COLUMN_XZ * CELL_DIM as i32;
+        const MAX_XZ: i32 = (MAX_COLUMN_XZ * CELL_DIM as i32) + CELL_DIM as i32;
+        const MAX_Y: i32 = (CELL_COUNT * CELL_DIM) as i32;
+
+        self.0.x >= MIN_XZ
+            && self.0.x < MAX_XZ
+            && self.0.z >= MIN_XZ
+            && self.0.z < MAX_XZ
+            && self.0.y >= 0
+            && self.0.y < MAX_Y
+    }
 }
 
 impl From<Vec3> for WorldVoxelCoord {
@@ -100,6 +137,9 @@ impl From<IVec3> for WorldVoxelCoord {
         Self::new(value.x, value.y, value.z)
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct LocalVoxelCoord(pub IVec3);
 
 impl LocalVoxelCoord {
     pub fn new(x: i32, y: i32, z: i32) -> Self {
@@ -117,7 +157,7 @@ impl LocalVoxelCoord {
 #[cfg(test)]
 mod tests {
     use super::*;
-    
+
     #[test]
     fn chunk_index_should_handle_edge_cases() {
         let coord = ColumnCoord::new(-15, -15);

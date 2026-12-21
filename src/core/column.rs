@@ -1,9 +1,11 @@
-use crate::core::coords::LocalVoxelCoord;
 use crate::core::coords::CellCoord;
-pub const CELL_COUNT:usize = 32;
+use crate::core::coords::ColumnCoord;
+use crate::core::coords::LocalVoxelCoord;
+use crate::core::terrain::TerrainGenerator;
+use crate::core::world::WORLD_SIZE;
+pub const CELL_COUNT: usize = 32;
 pub const CELL_DIM: usize = 16;
 pub const CELL_SIZE: usize = CELL_DIM * CELL_DIM * CELL_DIM;
-
 
 pub struct Column {
     cells: [Cell; CELL_COUNT],
@@ -12,14 +14,20 @@ pub struct Column {
 impl Column {
     pub fn empty() -> Self {
         Self {
+            cells: std::array::from_fn(|x| if x == 0 { Cell::one() } else { Cell::empty() }),
+        }
+    }
+
+    pub fn generate_from<T>(generator: &T, column_coord: ColumnCoord) -> Self
+    where
+        T: TerrainGenerator,
+    {
+        Self {
             cells: std::array::from_fn(|x| {
-                if x == 0 {
-                    Cell::one()
-                }
-                else {
-                    Cell::empty()
-                }
-            })
+                let cell_coord = CellCoord::new(column_coord, x);
+
+                Cell::generate_from(generator, cell_coord)
+            }),
         }
     }
 
@@ -31,7 +39,12 @@ impl Column {
         self.cells[cell_index].get_voxel(local_voxel_coord)
     }
 
-    pub fn set_voxel(&mut self, voxel: Voxel, cell_index: usize, local_voxel_coord: LocalVoxelCoord) {
+    pub fn set_voxel(
+        &mut self,
+        voxel: Voxel,
+        cell_index: usize,
+        local_voxel_coord: LocalVoxelCoord,
+    ) {
         self.cells[cell_index].set_voxel(voxel, local_voxel_coord)
     }
 
@@ -60,19 +73,56 @@ impl Cell {
 
     pub fn empty() -> Self {
         Self {
-            storage: CellStorage::Empty
+            storage: CellStorage::Empty,
+        }
+    }
+
+    pub fn generate_from<T>(generator: &T, cell_coord: CellCoord) -> Self
+    where
+        T: TerrainGenerator,
+    {
+        let mut voxels = Box::new([Voxel::EMPTY; CELL_SIZE]);
+        let mut heights = [0i32; CELL_DIM * CELL_DIM];
+        let start_height = (cell_coord.index() * CELL_DIM) as i32;
+        let end_height = start_height + CELL_DIM as i32;
+        for z in 0..CELL_DIM {
+            for x in 0..CELL_DIM {
+                let world_x = cell_coord.column_coord().0.x * CELL_DIM as i32;
+                let world_z = cell_coord.column_coord().0.y * CELL_DIM as i32;
+                let mut height = generator.height_at(world_x, world_z);
+                heights[z * CELL_DIM + x] = height;
+                if height < 0 {
+                    println!("generating negative height {}", height);
+                    height = 0;
+                }
+
+                for y in 0..CELL_DIM {
+                    let local_voxel_coord = LocalVoxelCoord::new(x as i32, y as i32, z as i32);
+                    let y_height = ((cell_coord.index() * CELL_DIM) + y) as i32;
+
+                    if y_height > height {
+                        voxels[local_voxel_coord.to_index()] = Voxel::EMPTY;
+                    } else {
+                        voxels[local_voxel_coord.to_index()] = Voxel(1);
+                    }
+                }
+            }
+        }
+
+        Self {
+            storage: CellStorage::Dense(voxels),
         }
     }
 
     pub fn one() -> Self {
         let mut voxels = Box::new([Voxel(0); 4096]);
-        for x in 0..CELL_DIM {
-            for z in 0..CELL_DIM {
+        for z in 0..CELL_DIM {
+            for x in 0..CELL_DIM {
                 voxels[z * CELL_DIM + x] = Voxel(1);
             }
         }
         Self {
-            storage: CellStorage::Dense(voxels)
+            storage: CellStorage::Dense(voxels),
         }
     }
 
@@ -97,7 +147,7 @@ impl Cell {
                     voxels[voxel_index] = voxel;
                     self.storage = CellStorage::Dense(voxels);
                 }
-            },
+            }
             CellStorage::Uniform(uniform) => {
                 if *uniform != voxel {
                     let mut voxels = Box::new([Voxel(0); 4096]);
@@ -107,7 +157,7 @@ impl Cell {
             }
             CellStorage::Dense(voxels) => {
                 voxels[voxel_index] = voxel;
-            },
+            }
         }
     }
 }
@@ -129,7 +179,6 @@ impl std::fmt::Display for Voxel {
             1 => write!(f, "Grass"),
             _ => write!(f, "Unknown"),
         }
-        
     }
 }
 

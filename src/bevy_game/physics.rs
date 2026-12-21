@@ -32,7 +32,7 @@ struct PhysicsState {
 impl PhysicsState {
     pub fn new() -> Self {
         Self {
-            elapsed_time_secs: 0.0
+            elapsed_time_secs: 0.0,
         }
     }
 }
@@ -41,15 +41,19 @@ pub struct PhysicsPlugin;
 
 impl Plugin for PhysicsPlugin {
     fn build(&self, app: &mut App) {
-        app
-            .insert_resource(PhysicsState::new())
-            .add_systems(Update, (clear_accumulated_forces, interpolate_velocities, apply_gravity, run_physics));
+        app.insert_resource(PhysicsState::new()).add_systems(
+            Update,
+            (
+                clear_accumulated_forces,
+                interpolate_velocities,
+                apply_gravity,
+                run_physics,
+            ),
+        );
     }
 }
 
-fn clear_accumulated_forces(
-    mut entities: Query<&mut AccumulatedForces>
-) {
+fn clear_accumulated_forces(mut entities: Query<&mut AccumulatedForces>) {
     for mut accum in &mut entities {
         accum.0 = Vec3::ZERO;
     }
@@ -70,7 +74,28 @@ fn interpolate_velocities(
         let current_xz = Vec2::new(velocity.0.x, velocity.0.z);
         let goal_xz = Vec2::new(goal_velocity.0.x, goal_velocity.0.z);
 
-        let next_xz = if current_xz.length() > goal_xz.length()
+        let current_x = velocity.0.x;
+        let goal_x = goal_velocity.0.x;
+
+        let current_z = velocity.0.z;
+        let goal_z = goal_velocity.0.z;
+
+        let next_x = if current_x > goal_x && goal_x > 0.0 {
+            current_x
+        } else {
+            current_x.lerp(goal_x, t)
+        };
+
+        let next_z = if current_z > goal_z && goal_z > 0.0 {
+            current_z
+        } else {
+            current_z.lerp(goal_z, t)
+        };
+
+        velocity.0.x = next_x;
+        velocity.0.z = next_z;
+
+        /*let next_xz = if current_xz.length() > goal_xz.length()
             && goal_xz.length_squared() > 0.0
             && current_xz.normalize().dot(goal_xz.normalize()) > 0.8
         {
@@ -80,14 +105,11 @@ fn interpolate_velocities(
         };
 
         velocity.0.x = next_xz.x;
-        velocity.0.z = next_xz.y;
+        velocity.0.z = next_xz.y;*/
     }
 }
 
-fn apply_gravity(
-    mut entities: Query<(&mut Velocity, &Grounded)>,
-    time: Res<Time>,
-) {
+fn apply_gravity(mut entities: Query<(&mut Velocity, &Grounded)>, time: Res<Time>) {
     let secs = time.delta_secs();
 
     for (mut velocity, grounded) in &mut entities {
@@ -99,26 +121,36 @@ fn apply_gravity(
 
 fn run_physics(
     mut state: ResMut<PhysicsState>,
-    mut physics_entities: Query<(&mut Transform, &mut Velocity, &mut Grounded, &Collider, Option<&EdgeGuard>)>,
+    mut physics_entities: Query<(
+        &mut Transform,
+        &mut Velocity,
+        &mut Grounded,
+        &Collider,
+        Option<&EdgeGuard>,
+    )>,
     time: Res<Time>,
     world: Res<VoxelWorld>,
 ) {
     let mut elapsed = state.elapsed_time_secs + time.delta_secs();
 
-    const STEP_SIZE: f32 = 1.0/120.0;
+    const STEP_SIZE: f32 = 1.0 / 120.0;
     while elapsed >= STEP_SIZE {
         step_physics(STEP_SIZE, &mut physics_entities, &world);
         elapsed -= STEP_SIZE;
     }
 
     state.elapsed_time_secs = elapsed;
-
-
 }
 
 fn step_physics(
     timestep: f32,
-    mut physics_entities: &mut Query<(&mut Transform, &mut Velocity, &mut Grounded, &Collider, Option<&EdgeGuard>)>,
+    mut physics_entities: &mut Query<(
+        &mut Transform,
+        &mut Velocity,
+        &mut Grounded,
+        &Collider,
+        Option<&EdgeGuard>,
+    )>,
     world: &Res<VoxelWorld>,
 ) {
     for (mut transform, mut velocity, mut grounded, collider, edge_guard) in physics_entities {
@@ -126,9 +158,8 @@ fn step_physics(
         let hz = collider.half_extents.z;
         let height = collider.half_extents.y * 2.0;
 
-        let guard_edges = grounded.0
-            && velocity.0.y <= 0.0
-            && edge_guard.is_some_and(|g| g.enabled);
+        let guard_edges =
+            grounded.0 && velocity.0.y <= 0.0 && edge_guard.is_some_and(|g| g.enabled);
 
         // X
         let dx = velocity.0.x * timestep;
@@ -146,7 +177,14 @@ fn step_physics(
                 velocity.0.x = 0.0;
             } else {
                 transform.translation.x += dx;
-                resolve_x(&world, &mut transform.translation, &mut velocity.0.x, hx, hz, height);
+                resolve_x(
+                    &world,
+                    &mut transform.translation,
+                    &mut velocity.0.x,
+                    hx,
+                    hz,
+                    height,
+                );
             }
         }
 
@@ -165,10 +203,17 @@ fn step_physics(
                 velocity.0.z = 0.0;
             } else {
                 transform.translation.z += dz;
-                resolve_z(&world, &mut transform.translation, &mut velocity.0.z, hx, hz, height);
+                resolve_z(
+                    &world,
+                    &mut transform.translation,
+                    &mut velocity.0.z,
+                    hx,
+                    hz,
+                    height,
+                );
             }
         }
-        
+
         let prev_vy = velocity.0.y;
         transform.translation.y += velocity.0.y * timestep;
         grounded.0 = resolve_y(
@@ -196,7 +241,7 @@ fn step_physics(
             }
             else if x_delta < 0.5 && world.get_voxel(world_coord.offset(IVec3::new(-1, 0, 0))).is_empty() {
                 transform.translation.x = (world_coord.0.x as f32) - 0.05f32;
-                
+
             }
         }
         else {
@@ -209,9 +254,7 @@ fn aabb_voxels(min: Vec3, max: Vec3) -> impl Iterator<Item = IVec3> {
     let min_i = min.floor().as_ivec3();
     let max_i = (max - Vec3::splat(1e-4)).floor().as_ivec3();
     (min_i.x..=max_i.x).flat_map(move |x| {
-        (min_i.y..=max_i.y).flat_map(move |y| {
-            (min_i.z..=max_i.z).map(move |z| IVec3::new(x, y, z))
-        })
+        (min_i.y..=max_i.y).flat_map(move |y| (min_i.z..=max_i.z).map(move |z| IVec3::new(x, y, z)))
     })
 }
 
