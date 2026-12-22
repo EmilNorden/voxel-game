@@ -16,8 +16,10 @@ use crate::{
     },
     core::{
         column::{CELL_COUNT, CELL_DIM, Cell, Voxel},
-        coords::{CellCoord, ColumnCoord, WorldVoxelCoord},
+        coords::{CellCoord, WorldVoxelCoord},
         terrain::PerlinTerrainGenerator,
+        world::CellsInRadiusSorted,
+        world_generator::WorldGenerator,
     },
 };
 
@@ -65,15 +67,9 @@ pub struct VoxelWorld {
 
 impl VoxelWorld {
     pub fn new(seed: u32) -> Self {
-        let generator = PerlinTerrainGenerator::new(seed);
+        let world_generator = WorldGenerator::new(0);
         Self {
-            world: crate::core::world::World::generate_from(&generator),
-        }
-    }
-
-    pub fn empty() -> Self {
-        Self {
-            world: crate::core::world::World::empty(),
+            world: crate::core::world::World::generate_from(&world_generator),
         }
     }
 
@@ -171,7 +167,7 @@ fn setup(mut commands: Commands) {
         text_font.clone(),
         Node {
             position_type: PositionType::Absolute,
-            top: px(12),
+            top: px(150),
             left: px(12),
             ..default()
         },
@@ -205,7 +201,7 @@ fn new_mesh_loaded(
     mut active_meshes: ResMut<ActiveChunkMeshes>,
     asset_server: Res<AssetServer>,
 ) {
-    for (maybe_mesh, cell_coord) in channel.receiver.try_iter() {
+    for (maybe_mesh, cell_coord) in channel.receiver.try_iter().take(3) {
         if let Some(mesh) = maybe_mesh {
             let custom_texture_handle: Handle<Image> =
                 asset_server.load("textures/array_texture.png");
@@ -221,11 +217,6 @@ fn new_mesh_loaded(
                     CustomUV,
                 ))
                 .id();
-
-            /*MeshMaterial3d(materials.add(StandardMaterial {
-                base_color_texture: Some(custom_texture_handle),
-                ..default()
-            })), */
 
             if let Some(old_entity) = active_meshes.by_coord.remove(&cell_coord) {
                 commands.entity(old_entity).try_despawn();
@@ -244,12 +235,34 @@ fn load_meshes_in_player_radius(
     channel: Res<MeshChannel>,
     world: Res<VoxelWorld>,
 ) {
+    let pool = AsyncComputeTaskPool::get();
     let transform: &GlobalTransform = transform.into_inner();
     let world_coordinate = WorldVoxelCoord::from(transform.translation());
 
     const RADIUS: i32 = 10;
 
-    let player_cell_coord = world_coordinate.cell_coord();
+    for cell_coord in CellsInRadiusSorted::new(&world.world, transform.translation(), RADIUS) {
+        if !loading_chunk_meshes.by_coord.contains(&cell_coord)
+            && !active_meshes.is_active(cell_coord)
+        {
+            if let Some(cell) = world.get_cell(cell_coord) {
+                let sender = channel.sender.clone();
+                loading_chunk_meshes.by_coord.insert(cell_coord);
+
+                if !cell.is_empty() {
+                    let cell = cell.clone();
+                    println!("Loading mesh for cell {}", cell_coord);
+                    // TODO: For now I am cloning the Cell data, resulting in heap allocations. This can be avoided.
+                    pool.spawn(async move {
+                        let _ = sender.send((create_cell_mesh(cell, cell_coord), cell_coord));
+                    })
+                    .detach();
+                }
+            }
+        }
+    }
+
+    /*let player_cell_coord = world_coordinate.cell_coord();
     let player_column_coord = player_cell_coord.column_coord();
     for z in -RADIUS..=RADIUS {
         for x in -RADIUS..=RADIUS {
@@ -262,24 +275,24 @@ fn load_meshes_in_player_radius(
                 {
                     loading_chunk_meshes.by_coord.insert(cell_coord);
 
-                    let pool = AsyncComputeTaskPool::get();
-
                     let sender = channel.sender.clone();
-                    let cell = world.get_cell(cell_coord).clone();
 
                     if let Some(cell) = world.get_cell(cell_coord) {
-                        let cell = cell.clone();
-                        println!("Loading mesh for cell {}", cell_coord);
-                        // TODO: For now I am cloning the Cell data, resulting in heap allocations. This can be avoided.
-                        pool.spawn(async move {
-                            let _ = sender.send((create_cell_mesh(cell, cell_coord), cell_coord));
-                        })
-                        .detach();
+                        if !cell.is_empty() {
+                            let cell = cell.clone();
+                            println!("Loading mesh for cell {}", cell_coord);
+                            // TODO: For now I am cloning the Cell data, resulting in heap allocations. This can be avoided.
+                            pool.spawn(async move {
+                                let _ =
+                                    sender.send((create_cell_mesh(cell, cell_coord), cell_coord));
+                            })
+                            .detach();
+                        }
                     }
                 }
             }
         }
-    }
+    }*/
 }
 
 fn create_cell_mesh(cell: Cell, cell_coord: CellCoord) -> Option<Mesh> {

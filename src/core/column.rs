@@ -2,7 +2,7 @@ use crate::core::coords::CellCoord;
 use crate::core::coords::ColumnCoord;
 use crate::core::coords::LocalVoxelCoord;
 use crate::core::terrain::TerrainGenerator;
-use crate::core::world::WORLD_SIZE;
+use crate::core::world_generator::WorldGenerator;
 pub const CELL_COUNT: usize = 32;
 pub const CELL_DIM: usize = 16;
 pub const CELL_SIZE: usize = CELL_DIM * CELL_DIM * CELL_DIM;
@@ -12,23 +12,8 @@ pub struct Column {
 }
 
 impl Column {
-    pub fn empty() -> Self {
-        Self {
-            cells: std::array::from_fn(|x| if x == 0 { Cell::one() } else { Cell::empty() }),
-        }
-    }
-
-    pub fn generate_from<T>(generator: &T, column_coord: ColumnCoord) -> Self
-    where
-        T: TerrainGenerator,
-    {
-        Self {
-            cells: std::array::from_fn(|x| {
-                let cell_coord = CellCoord::new(column_coord, x);
-
-                Cell::generate_from(generator, cell_coord)
-            }),
-        }
+    pub fn new(cells: [Cell; CELL_COUNT]) -> Self {
+        Self { cells }
     }
 
     pub fn get_voxel(&self, cell_index: usize, local_voxel_coord: LocalVoxelCoord) -> Voxel {
@@ -59,6 +44,9 @@ pub struct Cell {
 }
 
 impl Cell {
+    pub fn new(storage: CellStorage) -> Self {
+        Self { storage }
+    }
     pub fn is_empty(&self) -> bool {
         match self.storage {
             CellStorage::Empty => true,
@@ -77,11 +65,8 @@ impl Cell {
         }
     }
 
-    pub fn generate_from<T>(generator: &T, cell_coord: CellCoord) -> Self
-    where
-        T: TerrainGenerator,
-    {
-        let mut voxels = Box::new([Voxel::EMPTY; CELL_SIZE]);
+    /*pub fn generate_from(generator: &WorldGenerator, cell_coord: CellCoord) -> Self {
+        let mut voxels = VoxelArray::new(Voxel::EMPTY);
         let mut heights = [0i32; CELL_DIM * CELL_DIM];
         let start_height = (cell_coord.index() * CELL_DIM) as i32;
         let end_height = start_height + CELL_DIM as i32;
@@ -100,10 +85,8 @@ impl Cell {
                     let local_voxel_coord = LocalVoxelCoord::new(x as i32, y as i32, z as i32);
                     let y_height = ((cell_coord.index() * CELL_DIM) + y) as i32;
 
-                    if y_height > height {
-                        voxels[local_voxel_coord.to_index()] = Voxel::EMPTY;
-                    } else {
-                        voxels[local_voxel_coord.to_index()] = Voxel(1);
+                    if y_height <= height {
+                        voxels.set(local_voxel_coord, Voxel(1));
                     }
                 }
             }
@@ -112,53 +95,61 @@ impl Cell {
         Self {
             storage: CellStorage::Dense(voxels),
         }
-    }
-
-    pub fn one() -> Self {
-        let mut voxels = Box::new([Voxel(0); 4096]);
-        for z in 0..CELL_DIM {
-            for x in 0..CELL_DIM {
-                voxels[z * CELL_DIM + x] = Voxel(1);
-            }
-        }
-        Self {
-            storage: CellStorage::Dense(voxels),
-        }
-    }
+    }*/
 
     pub fn get_voxel(&self, local_voxel_coord: LocalVoxelCoord) -> Voxel {
         match &self.storage {
             CellStorage::Empty => Voxel::EMPTY,
             CellStorage::Uniform(voxel) => voxel.clone(),
-            CellStorage::Dense(voxels) => {
-                let voxel_index = local_voxel_coord.to_index();
-                voxels[voxel_index]
-            }
+            CellStorage::Dense(voxels) => voxels.at(local_voxel_coord),
         }
     }
 
     pub fn set_voxel(&mut self, voxel: Voxel, local_voxel_coord: LocalVoxelCoord) {
-        let voxel_index = local_voxel_coord.to_index();
         match &mut self.storage {
             CellStorage::Empty => {
                 // If voxel is empty and storage is empty => no need to do anything.
                 if !voxel.is_empty() {
-                    let mut voxels = Box::new([Voxel(0); 4096]);
-                    voxels[voxel_index] = voxel;
+                    let mut voxels = VoxelArray::new(Voxel::EMPTY);
+                    voxels.set(local_voxel_coord, voxel);
                     self.storage = CellStorage::Dense(voxels);
                 }
             }
             CellStorage::Uniform(uniform) => {
                 if *uniform != voxel {
-                    let mut voxels = Box::new([Voxel(0); 4096]);
-                    voxels[voxel_index] = voxel;
+                    let mut voxels = VoxelArray::new(*uniform);
+                    voxels.set(local_voxel_coord, voxel);
                     self.storage = CellStorage::Dense(voxels);
                 }
             }
-            CellStorage::Dense(voxels) => {
-                voxels[voxel_index] = voxel;
-            }
+            CellStorage::Dense(voxels) => voxels.set(local_voxel_coord, voxel),
         }
+    }
+}
+
+#[derive(Clone)]
+pub struct VoxelArray {
+    voxels: Box<[Voxel; CELL_SIZE]>,
+}
+
+impl VoxelArray {
+    pub fn new(fill: Voxel) -> Self {
+        Self {
+            voxels: Box::new([fill; CELL_SIZE]),
+        }
+    }
+
+    pub fn at(&self, coord: LocalVoxelCoord) -> Voxel {
+        self.voxels[coord.to_index()]
+    }
+
+    pub fn at_xyz(&self, x: i32, y: i32, z: i32) -> Voxel {
+        let coord = LocalVoxelCoord::new(x, y, z);
+        self.at(coord)
+    }
+
+    pub fn set(&mut self, coord: LocalVoxelCoord, voxel: Voxel) {
+        self.voxels[coord.to_index()] = voxel;
     }
 }
 
@@ -166,7 +157,7 @@ impl Cell {
 pub enum CellStorage {
     Empty,
     Uniform(Voxel),
-    Dense(Box<[Voxel; CELL_SIZE]>),
+    Dense(VoxelArray),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]

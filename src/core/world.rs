@@ -1,7 +1,8 @@
 use crate::core::column::{CELL_COUNT, CELL_DIM, Cell};
 use crate::core::coords::{CellCoord, ColumnCoord};
 use crate::core::terrain::TerrainGenerator;
-use bevy::math::Vec3;
+use crate::core::world_generator::WorldGenerator;
+use bevy::math::{IVec3, Vec3};
 
 use super::column::{Column, Voxel};
 use super::coords::WorldVoxelCoord;
@@ -15,16 +16,7 @@ pub struct World {
 }
 
 impl World {
-    pub fn empty() -> Self {
-        Self {
-            columns: std::array::from_fn(|_| Column::empty()),
-        }
-    }
-
-    pub fn generate_from<T>(generator: &T) -> Self
-    where
-        T: TerrainGenerator,
-    {
+    pub fn generate_from(generator: &WorldGenerator) -> Self {
         Self {
             columns: std::array::from_fn(|x| {
                 /*let column_coord = ColumnCoord::from_index(x);
@@ -33,7 +25,8 @@ impl World {
                 let world_z = column_coord.0.y * CELL_DIM as i32;
                 let height = generator.height_at(world_x, world_z);
                 Column::empty()*/
-                Column::generate_from(generator, ColumnCoord::from_index(x))
+                let column = ColumnCoord::from_index(x);
+                generator.generate_column(column.0.x, column.0.y)
             }),
         }
     }
@@ -172,7 +165,86 @@ impl World {
     }
 }
 
+#[derive(Clone, Copy)]
+struct CandidateCell {
+    coord: CellCoord,
+    distance_sq: i32,
+}
+
+pub struct CellsInRadiusSorted<'a> {
+    world: &'a World,
+    candidates: Vec<CandidateCell>,
+    index: usize,
+}
+
+impl<'a> CellsInRadiusSorted<'a> {
+    /// `player_pos` is in world units; `radius_cells` is in cell units.
+    pub fn new(world: &'a World, player_pos: Vec3, radius_cells: i32) -> Self {
+        let mut candidates = Vec::new();
+
+        if radius_cells >= 0 {
+            let radius_sq = radius_cells * radius_cells;
+            let player_cell = WorldVoxelCoord::from(player_pos).cell_coord();
+            let player_column = player_cell.column_coord();
+
+            let min_z = player_column.0.y - radius_cells;
+            let max_z = player_column.0.y + radius_cells;
+
+            let min_x = player_column.0.x - radius_cells;
+            let max_x = player_column.0.y + radius_cells;
+
+            let min_y = (player_cell.index() as i32 - radius_cells).max(0);
+            let max_y = (player_cell.index() as i32 + radius_cells).min(CELL_COUNT as i32);
+
+            // Reserve a rough upper bound to avoid repeated reallocations.
+            let box_volume =
+                ((max_x - min_x + 1) * (max_y - min_y + 1) * (max_z - min_z + 1)) as usize;
+            candidates.reserve(box_volume / 2);
+
+            for z in min_z..=max_z {
+                for y in min_y..=max_y {
+                    for x in min_x..=max_x {
+                        let coord = CellCoord::new(ColumnCoord::new(x, z), y as usize);
+                        let distance_sq = player_cell.distance_squared(coord);
+
+                        if distance_sq <= radius_sq {
+                            candidates.push(CandidateCell { coord, distance_sq });
+                        }
+                    }
+                }
+            }
+
+            candidates.sort_by(|a, b| a.distance_sq.cmp(&b.distance_sq));
+        }
+
+        Self {
+            world,
+            candidates,
+            index: 0,
+        }
+    }
+}
+
 struct RayTraversalResult {
     pub grid_intersection: Vec3,
     pub dist_traveled: f32,
+}
+
+impl<'a> Iterator for CellsInRadiusSorted<'a> {
+    type Item = CellCoord;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while self.index < self.candidates.len() {
+            let candidate = self.candidates[self.index];
+            self.index += 1;
+
+            return Some(candidate.coord);
+        }
+        None
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = self.candidates.len().saturating_sub(self.index);
+        (0, Some(remaining))
+    }
 }

@@ -82,6 +82,12 @@ impl CellCoord {
     pub fn is_within_bounds(&self) -> bool {
         self.index >= 0 && self.index < CELL_COUNT && self.column.is_within_bounds()
     }
+
+    pub fn distance_squared(&self, coord: CellCoord) -> i32 {
+        IVec3::new(self.column.0.x, self.index as i32, self.column.0.y).distance_squared(
+            IVec3::new(coord.column.0.x, coord.index as i32, coord.column.0.y),
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

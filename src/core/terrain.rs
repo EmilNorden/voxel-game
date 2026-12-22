@@ -1,6 +1,4 @@
-use crate::core::column::Column;
 use noise::{Fbm, NoiseFn, Perlin};
-use noise::utils::{NoiseMapBuilder, PlaneMapBuilder};
 
 pub trait TerrainGenerator {
     fn height_at(&self, world_x: i32, world_z: i32) -> i32;
@@ -14,7 +12,7 @@ pub struct PerlinTerrainGenerator {
 impl TerrainGenerator for PerlinTerrainGenerator {
     fn height_at(&self, world_x: i32, world_z: i32) -> i32 {
         // Scale coordinates to control feature size (frequency).
-        let scale = 0.001;
+        let scale = 0.01;
         let x = world_x as f64 * scale;
         let z = world_z as f64 * scale;
 
