@@ -321,21 +321,43 @@ fn resolve_y(
     let min = Vec3::new(pos.x - hx, pos.y, pos.z - hz);
     let max = Vec3::new(pos.x + hx, pos.y + height, pos.z + hz);
 
-    let mut grounded = false;
+    let mut hit_floor = false;
 
     for c in aabb_voxels(min, max) {
         if !world.is_empty(WorldVoxelCoord::from(c)) {
             if prev_vy < 0.0 {
                 pos.y = (c.y + 1) as f32;
-                // Note: if you want Grounded set on the entity, return a bool or pass &mut bool
+                hit_floor = true;
             } else if prev_vy > 0.0 {
                 pos.y = c.y as f32 - height;
             }
             *vel_y = 0.0;
-            grounded = true;
             break;
         }
     }
 
-    grounded
+    //grounded
+
+    // Resting contact check: if we're not rising, probe just below feet
+    // (reuses the same footprint idea as your edge-guard support check)
+    let supported = hit_floor || (*vel_y <= 0.0 && has_support_eps(world, *pos, hx, hz, 1e-3));
+
+    supported
+}
+
+fn has_support_eps(world: &VoxelWorld, feet: Vec3, hx: f32, hz: f32, eps: f32) -> bool {
+    let min_x = (feet.x - hx).floor() as i32;
+    let max_x = (feet.x + hx - 1e-4).floor() as i32;
+    let min_z = (feet.z - hz).floor() as i32;
+    let max_z = (feet.z + hz - 1e-4).floor() as i32;
+    let y = (feet.y - eps).floor() as i32;
+
+    for x in min_x..=max_x {
+        for z in min_z..=max_z {
+            if !world.is_empty(WorldVoxelCoord::from(IVec3::new(x, y, z))) {
+                return true;
+            }
+        }
+    }
+    false
 }
