@@ -1,3 +1,4 @@
+pub mod blocks;
 pub mod column;
 pub mod coords;
 pub mod terrain;

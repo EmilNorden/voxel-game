@@ -171,15 +171,14 @@ struct CandidateCell {
     distance_sq: i32,
 }
 
-pub struct CellsInRadiusSorted<'a> {
-    world: &'a World,
+pub struct CellsInRadiusSorted {
     candidates: Vec<CandidateCell>,
     index: usize,
 }
 
-impl<'a> CellsInRadiusSorted<'a> {
+impl CellsInRadiusSorted {
     /// `player_pos` is in world units; `radius_cells` is in cell units.
-    pub fn new(world: &'a World, player_pos: Vec3, radius_cells: i32) -> Self {
+    pub fn new(world: &World, player_pos: Vec3, radius_cells: i32) -> Self {
         let mut candidates = Vec::new();
 
         if radius_cells >= 0 {
@@ -218,7 +217,6 @@ impl<'a> CellsInRadiusSorted<'a> {
         }
 
         Self {
-            world,
             candidates,
             index: 0,
         }
@@ -230,7 +228,7 @@ struct RayTraversalResult {
     pub dist_traveled: f32,
 }
 
-impl<'a> Iterator for CellsInRadiusSorted<'a> {
+impl Iterator for CellsInRadiusSorted {
     type Item = CellCoord;
 
     fn next(&mut self) -> Option<Self::Item> {

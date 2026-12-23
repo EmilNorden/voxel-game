@@ -1,0 +1,9 @@
+{
+    "id": 0,
+    "name": "Grass",
+    "hardness": 3,
+    "textures": {
+        "uniform": "dirt.png",
+        "+y": "grass.png"
+    }
+}

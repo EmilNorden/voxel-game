@@ -13,3 +13,5 @@ edition = "2024"
 bevy = {version = "0.20.1", features = ["debug", "bevy_dev_tools", "render_dev_tools"]}
 crossbeam-channel = "0.5.17"
 noise = "0.9.0"
+anyhow = "1.0.105"
+serde_json = "1.0.157"
