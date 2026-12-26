@@ -1,0 +1,8 @@
+{
+    "id": 0,
+    "name": "Dirt",
+    "hardness": 3,
+    "textures": {
+        "default": "dirt.png"
+    }
+}

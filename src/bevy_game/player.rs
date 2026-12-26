@@ -52,9 +52,9 @@ fn spawn_player(mut commands: Commands, world: Res<VoxelWorld>) {
 
 fn update_player_camera(
     input_actions: Res<InputActions>,
-    mut camera: Single<&mut Transform, With<PlayerFpsCamera>>,
+    camera: Single<&mut Transform, With<PlayerFpsCamera>>,
     player: Single<(&Velocity, &EdgeGuard), With<PlayerBody>>,
-    time: Res<Time>,
+    _time: Res<Time>,
 ) {
     let mut camera_transform = camera.into_inner();
 
@@ -69,7 +69,7 @@ fn update_player_camera(
         camera_transform.rotation = Quat::from_euler(EulerRot::YXZ, yaw, pitch, roll);
     }
 
-    let (velocity, edge) = player.into_inner();
+    let (_velocity, _edge) = player.into_inner();
 
     let mut eye_height = EYE_HEIGHT;
     if input_actions.crouch {
@@ -85,7 +85,7 @@ fn update_player_camera(
 
 fn update_player_movement(
     input_actions: Res<InputActions>,
-    mut player: Single<
+    player: Single<
         (
             &mut Transform,
             &mut Velocity,

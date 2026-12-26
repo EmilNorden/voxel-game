@@ -1,8 +1,6 @@
 use crate::core::coords::CellCoord;
-use crate::core::coords::ColumnCoord;
 use crate::core::coords::LocalVoxelCoord;
-use crate::core::terrain::TerrainGenerator;
-use crate::core::world_generator::WorldGenerator;
+
 pub const CELL_COUNT: usize = 32;
 pub const CELL_DIM: usize = 16;
 pub const CELL_SIZE: usize = CELL_DIM * CELL_DIM * CELL_DIM;

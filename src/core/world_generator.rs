@@ -1,5 +1,5 @@
 use crate::core::{
-    column::{CELL_COUNT, CELL_DIM, CELL_SIZE, Cell, CellStorage, Column, Voxel, VoxelArray},
+    column::{CELL_COUNT, CELL_DIM, Cell, CellStorage, Column, Voxel, VoxelArray},
     coords::LocalVoxelCoord,
     terrain::{PerlinTerrainGenerator, TerrainGenerator},
 };

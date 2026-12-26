@@ -1,6 +1,12 @@
+use std::path::Path;
+
 use bevy::{
+    asset::{AssetPath, RenderAssetUsages},
+    image::{CompressedImageFormats, ImageSampler, ImageType, TextureFormatPixelInfo},
+    pbr::ExtendedMaterial,
     platform::collections::{HashMap, HashSet},
     prelude::*,
+    render::render_resource::{Extent3d, TextureDimension, TextureViewDimension},
     tasks::AsyncComputeTaskPool,
 };
 
@@ -9,15 +15,15 @@ use crossbeam_channel::{Receiver, Sender};
 use crate::{
     bevy_game::{
         input::InputActions,
-        mesh::generate_mesh_for_cell,
+        mesh::{VoxelArrayExtension, VoxelMaterial, generate_mesh_for_cell},
         physics::Grounded,
         player::{PlayerBody, PlayerFpsCamera},
         raycast::VoxelHit,
     },
     core::{
+        assets::resolve_assets_dir,
         column::{CELL_COUNT, CELL_DIM, Cell, Voxel},
         coords::{CellCoord, WorldVoxelCoord},
-        terrain::PerlinTerrainGenerator,
         world::CellsInRadiusSorted,
         world_generator::WorldGenerator,
     },
@@ -36,6 +42,7 @@ pub struct WorldPlugin;
 
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
+        app.add_plugins(MaterialPlugin::<VoxelMaterial>::default());
         app.insert_resource(VoxelWorld::new(0));
         app.insert_resource(ActiveChunkMeshes::new());
         app.insert_resource(LoadingChunkMeshes::new());
@@ -159,7 +166,7 @@ pub struct MeshChannel {
     pub receiver: Receiver<(Option<Mesh>, CellCoord)>,
 }
 
-fn setup(mut commands: Commands) {
+fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let text_font = TextFont::default();
 
     commands.spawn((
@@ -185,6 +192,116 @@ fn setup(mut commands: Commands) {
         },
         LookatText,
     ));
+
+    print!("Loading block metadata...");
+    // TODO: This should be here
+    let a = match crate::core::assets::block::load_metadata() {
+        Ok(x) => x,
+        Err(e) => panic!("Oh no {}", e),
+    };
+    println!("Done");
+
+    let mut texture_map = HashMap::new();
+    let mut texture_keys = Vec::new();
+    let texture_dir = resolve_assets_dir().join("textures");
+
+    // Load textures
+    for block in a {
+        let textures = &block.textures;
+        if !texture_map.contains_key(&textures.positive_x) {
+            let path = texture_dir.join(&textures.positive_x);
+            let data = std::fs::read(path).unwrap();
+            let image = Image::from_buffer(
+                &data,
+                ImageType::Format(ImageFormat::Png),
+                CompressedImageFormats::NONE,
+                false,
+                ImageSampler::nearest(),
+                RenderAssetUsages::all(),
+            )
+            .unwrap();
+
+            texture_keys.push(block.textures.positive_x.clone());
+            texture_map.insert(block.textures.positive_x, image);
+        }
+    }
+
+    let texture_array = build_texture_array(images, &texture_keys, &texture_map).unwrap();
+    commands.insert_resource(texture_array);
+}
+
+#[derive(Resource, Clone)]
+pub struct TextureArrayBundle {
+    pub image: Handle<Image>,
+    pub layer_by_key: HashMap<String, u32>,
+}
+
+fn build_texture_array(
+    mut images: ResMut<Assets<Image>>,
+    ordered_keys: &[String],
+    slices: &HashMap<String, Image>,
+) -> Result<TextureArrayBundle, String> {
+    let first_key = ordered_keys.first().ok_or("no textures in catalog")?;
+    let first = slices
+        .get(first_key)
+        .ok_or_else(|| format!("missing texture {first_key}"))?;
+
+    let size = first.texture_descriptor.size;
+    let format = first.texture_descriptor.format;
+    let bpp = format.pixel_size().unwrap();
+    let slice_len = (size.width * size.height) as usize * bpp;
+
+    let mut combined = Vec::with_capacity(slice_len * ordered_keys.len());
+    let mut layer_by_key = HashMap::with_capacity(ordered_keys.len());
+
+    for (layer, key) in ordered_keys.iter().enumerate() {
+        let img = slices
+            .get(key)
+            .ok_or_else(|| format!("missing texture {key}"))?;
+
+        if img.texture_descriptor.size != size {
+            return Err(format!("size mismatch for {key}"));
+        }
+        if img.texture_descriptor.format != format {
+            return Err(format!("format mismatch for {key}"));
+        }
+
+        let data = img
+            .data
+            .as_ref()
+            .ok_or_else(|| format!("no CPU bytes for {key}"))?;
+        if data.len() != slice_len {
+            return Err(format!("unexpected byte length for {key}"));
+        }
+
+        combined.extend_from_slice(data);
+        layer_by_key.insert(key.clone(), layer as u32);
+    }
+
+    let mut array_image = Image::new(
+        Extent3d {
+            width: size.width,
+            height: size.height,
+            depth_or_array_layers: ordered_keys.len() as u32,
+        },
+        TextureDimension::D2,
+        combined,
+        format,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+
+    // Ensure the view bound to `texture_2d_array` in WGSL uses `D2Array`.
+    array_image.texture_view_descriptor =
+        Some(bevy::render::render_resource::TextureViewDescriptor {
+            dimension: Some(TextureViewDimension::D2Array),
+            array_layer_count: Some(ordered_keys.len() as u32),
+            ..default()
+        });
+
+    Ok(TextureArrayBundle {
+        image: images.add(array_image),
+        layer_by_key,
+    })
 }
 
 fn setup_channel(mut commands: Commands) {
@@ -198,14 +315,27 @@ fn new_mesh_loaded(
     channel: Res<MeshChannel>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    // mut materials: ResMut<Assets<VoxelMaterial>>,
     mut active_meshes: ResMut<ActiveChunkMeshes>,
     asset_server: Res<AssetServer>,
+    block_textures: Res<TextureArrayBundle>,
 ) {
     for (maybe_mesh, cell_coord) in channel.receiver.try_iter().take(3) {
         if let Some(mesh) = maybe_mesh {
             let custom_texture_handle: Handle<Image> =
                 asset_server.load("textures/array_texture.png");
+            let texture_handle = block_textures.image.clone();
             let mesh_handle = meshes.add(mesh);
+
+            /*let material = materials.add(ExtendedMaterial {
+                base: StandardMaterial {
+                    perceptual_roughness: 0.9,
+                    ..default()
+                },
+                extension: VoxelArrayExtension {
+                    layers: Some(block_textures.image.clone()),
+                },
+            });*/
 
             let entity = commands
                 .spawn((
@@ -214,6 +344,7 @@ fn new_mesh_loaded(
                         base_color_texture: Some(custom_texture_handle),
                         ..default()
                     })),
+                    //MeshMaterial3d(material),
                     CustomUV,
                 ))
                 .id();
@@ -234,14 +365,16 @@ fn load_meshes_in_player_radius(
     mut loading_chunk_meshes: ResMut<LoadingChunkMeshes>,
     channel: Res<MeshChannel>,
     world: Res<VoxelWorld>,
+    textures: Res<TextureArrayBundle>,
 ) {
+    let t: &TextureArrayBundle = textures.into_inner();
     let pool = AsyncComputeTaskPool::get();
     let transform: &GlobalTransform = transform.into_inner();
     let world_coordinate = WorldVoxelCoord::from(transform.translation());
 
     const RADIUS: i32 = 10;
 
-    for cell_coord in CellsInRadiusSorted::new(&world.world, transform.translation(), RADIUS) {
+    for cell_coord in CellsInRadiusSorted::new(transform.translation(), RADIUS) {
         if !loading_chunk_meshes.by_coord.contains(&cell_coord)
             && !active_meshes.is_active(cell_coord)
         {
@@ -251,10 +384,14 @@ fn load_meshes_in_player_radius(
 
                 if !cell.is_empty() {
                     let cell = cell.clone();
+                    let block_textures = t.clone();
                     println!("Loading mesh for cell {}", cell_coord);
                     // TODO: For now I am cloning the Cell data, resulting in heap allocations. This can be avoided.
                     pool.spawn(async move {
-                        let _ = sender.send((create_cell_mesh(cell, cell_coord), cell_coord));
+                        let _ = sender.send((
+                            create_cell_mesh(cell, cell_coord, &block_textures),
+                            cell_coord,
+                        ));
                     })
                     .detach();
                 }
@@ -295,14 +432,18 @@ fn load_meshes_in_player_radius(
     }*/
 }
 
-fn create_cell_mesh(cell: Cell, cell_coord: CellCoord) -> Option<Mesh> {
+fn create_cell_mesh(
+    cell: Cell,
+    cell_coord: CellCoord,
+    block_textures: &TextureArrayBundle,
+) -> Option<Mesh> {
     let column_coord = cell_coord.column_coord();
     let offset = Vec3::new(
         column_coord.0.x as f32 * 16.0,
         cell_coord.index() as f32 * 16.0,
         column_coord.0.y as f32 * 16.0,
     );
-    let mut mesh = generate_mesh_for_cell(&cell);
+    let mesh = generate_mesh_for_cell(&cell, block_textures);
 
     mesh.map(|mut x| {
         x.translate_by(offset);
@@ -412,16 +553,19 @@ fn commit_dirty_cells(
     mut dirty_cells: ResMut<DirtyCells>,
     channel: Res<MeshChannel>,
     world: Res<VoxelWorld>,
+    block_textures: Res<TextureArrayBundle>,
 ) {
     let pool = AsyncComputeTaskPool::get();
+    let block_textures = block_textures.into_inner();
 
     for cell_coord in dirty_cells.by_coord.drain() {
         // TODO: For now I am cloning the Cell data, resulting in heap allocations. This can be avoided.
         let sender = channel.sender.clone();
         if let Some(cell) = world.get_cell(cell_coord) {
             let cell = cell.clone();
+            let textures = block_textures.clone();
             pool.spawn(async move {
-                let _ = sender.send((create_cell_mesh(cell, cell_coord), cell_coord));
+                let _ = sender.send((create_cell_mesh(cell, cell_coord, &textures), cell_coord));
             })
             .detach();
         }

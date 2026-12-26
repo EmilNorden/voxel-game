@@ -1,3 +1,4 @@
+pub mod assets;
 pub mod blocks;
 pub mod column;
 pub mod coords;

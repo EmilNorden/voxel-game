@@ -3,7 +3,7 @@
     "name": "Grass",
     "hardness": 3,
     "textures": {
-        "uniform": "dirt.png",
+        "default": "dirt.png",
         "+y": "grass.png"
     }
 }

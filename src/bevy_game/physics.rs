@@ -71,9 +71,6 @@ fn interpolate_velocities(
         let rate = if grounded.0 { ground_rate } else { air_rate };
         let t = 1.0 - (-rate * secs).exp();
 
-        let current_xz = Vec2::new(velocity.0.x, velocity.0.z);
-        let goal_xz = Vec2::new(goal_velocity.0.x, goal_velocity.0.z);
-
         let current_x = velocity.0.x;
         let goal_x = goal_velocity.0.x;
 
@@ -94,18 +91,6 @@ fn interpolate_velocities(
 
         velocity.0.x = next_x;
         velocity.0.z = next_z;
-
-        /*let next_xz = if current_xz.length() > goal_xz.length()
-            && goal_xz.length_squared() > 0.0
-            && current_xz.normalize().dot(goal_xz.normalize()) > 0.8
-        {
-            current_xz
-        } else {
-            current_xz.lerp(goal_xz, t)
-        };
-
-        velocity.0.x = next_xz.x;
-        velocity.0.z = next_xz.y;*/
     }
 }
 
@@ -144,7 +129,7 @@ fn run_physics(
 
 fn step_physics(
     timestep: f32,
-    mut physics_entities: &mut Query<(
+    physics_entities: &mut Query<(
         &mut Transform,
         &mut Velocity,
         &mut Grounded,

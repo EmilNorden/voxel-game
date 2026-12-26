@@ -80,7 +80,7 @@ impl CellCoord {
     }
 
     pub fn is_within_bounds(&self) -> bool {
-        self.index >= 0 && self.index < CELL_COUNT && self.column.is_within_bounds()
+        self.index < CELL_COUNT && self.column.is_within_bounds()
     }
 
     pub fn distance_squared(&self, coord: CellCoord) -> i32 {

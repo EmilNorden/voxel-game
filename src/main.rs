@@ -20,12 +20,6 @@ fn setup(mut commands: Commands) {
 
     // Light up the scene.
     commands.spawn((DirectionalLight::default(), light_transform));
-
-    let a = match core::blocks::load_metadata() {
-        Ok(x) => x,
-        Err(e) => panic!("Oh no {}", e),
-    };
-    println!("done");
 }
 
 fn main() {
